@@ -65,6 +65,7 @@ impl Provider for Antigravity {
             "authentication",
             "account_information",
             "subscription_limits",
+            "start_window",
             "runtime_version",
             "runtime_updates",
         ]
@@ -110,10 +111,12 @@ impl Provider for Antigravity {
                                 _ => None,
                             },
                             used_percent: Some((1.0 - remaining) * 100.0),
+                            // An unused group reports the Unix epoch: no window is running.
                             resets_at: bucket["reset_time"]
                                 .as_str()
                                 .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-                                .map(|t| t.timestamp()),
+                                .map(|t| t.timestamp())
+                                .filter(|t| *t > 0),
                             exhausted: (remaining == 0.0).then_some(true),
                         });
                     }
@@ -134,6 +137,53 @@ impl Provider for Antigravity {
                 credits: None,
                 reset_credits: None,
             })
+        })
+    }
+    /// Opens the Gemini group's windows, the first group and the one the session schedule
+    /// follows, with one short prompt to its cheapest model.
+    fn start_window<'a>(&'a self, ctx: &'a Context, p: &'a Profile, binary: &'a Path) -> ProbeFuture<'a, Value> {
+        Box::pin(async move {
+            let root = process::prepare(&ctx.root, &p.id)?;
+            let mut list = command(binary, &root);
+            list.arg("models");
+            let mut child = Process::spawn(list)?;
+            let listed = async {
+                let mut text = Vec::new();
+                loop {
+                    let chunk = child.chunk().await?;
+                    if chunk.is_empty() {
+                        break Ok(String::from_utf8_lossy(&text).into_owned());
+                    }
+                    if text.len() + chunk.len() > 64 * 1024 {
+                        break Err(Failure::new("protocol_failure", "Model list exceeds size limit"));
+                    }
+                    text.extend(chunk);
+                }
+            }
+            .await;
+            child.finish().await;
+            // Flash at low effort is the cheapest Gemini model; without it the account default is used.
+            let model = listed?
+                .lines()
+                .filter_map(|line| line.split('\t').next())
+                .find(|id| id.starts_with("gemini-") && id.contains("flash") && id.ends_with("-low"))
+                .map(str::to_owned);
+            let mut start = command(binary, &root);
+            start.args(["-p", "Hi", "--output-format", "json", "--disable-slash-commands"]);
+            if let Some(model) = &model {
+                start.args(["--model", model]);
+            }
+            let mut child = Process::spawn(start)?;
+            let result = child.document().await;
+            child.finish().await;
+            let data = result?;
+            if data["status"].as_str() != Some("SUCCESS") {
+                return Err(Failure::new(
+                    "provider_api_failure",
+                    "Antigravity did not complete the window start request",
+                ));
+            }
+            Ok(json!({"model":model,"usage":data["usage"]}))
         })
     }
     fn authenticate<'a>(
