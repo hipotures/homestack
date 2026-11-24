@@ -198,7 +198,13 @@ impl Context {
             || p.last_success.is_none_or(|t| now() - t > (self.interval * 2) as i64)
             || p.snapshot
                 .as_ref()
-                .is_some_and(|s| s.limits.iter().any(|l| l.resets_at.is_some_and(|t| t <= now())))
+                // Only a reset after the measurement invalidates it; providers report past reset
+                // times for idle windows, which a fresh measurement already reflects.
+                .is_some_and(|s| {
+                    s.limits
+                        .iter()
+                        .any(|l| l.resets_at.is_some_and(|t| t > s.observed_at && t <= now()))
+                })
     }
     pub fn create(&self, provider: &str, name: &str) -> Result<Profile> {
         self.provider(provider)?;
@@ -362,10 +368,7 @@ impl Context {
                         .await?;
                     p.account = Some(account);
                     p.auth_status = "authenticated".into();
-                    p.error = Some(Failure::new(
-                        "stale_measurement",
-                        "Authentication completed; awaiting a fresh usage check",
-                    ));
+                    p.error = None;
                     p.updated_at = now();
                     ctx.db.save(&p, None)?;
                     Ok(None)
