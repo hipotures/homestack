@@ -316,10 +316,16 @@ impl Context {
             ));
         }
         let mut jobs = self.jobs.lock().unwrap_or_else(PoisonError::into_inner);
-        if jobs
+        // Profile operations of this provider do not conflict: the runtime job
+        // waits for them through the provider gate. Only one runtime job runs
+        // per provider; a repeated check joins the one already running.
+        if let Some(j) = jobs
             .values()
-            .any(|j| j.value.provider == provider && !j.value.terminal())
+            .find(|j| j.value.provider == provider && j.value.profile_id.is_none() && !j.value.terminal())
         {
+            if j.value.kind == kind && kind == "update_check" {
+                return Ok(j.value.clone());
+            }
             return Err(Failure::new(
                 "busy",
                 "Wait for this provider's current operation to finish",
