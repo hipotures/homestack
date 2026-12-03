@@ -258,11 +258,13 @@ impl Provider for Claude {
                         output.push_str(&String::from_utf8_lossy(&chunk));
                         if let Some(start)=output.find("https://") {
                             let tail=&output[start..];
-                            let end=tail.find(|c:char|c.is_whitespace()||c.is_control()).unwrap_or(tail.len());
-                            let url=&tail[..end];
-                            if let Ok(parsed)=reqwest::Url::parse(url)
+                            // Wait for the terminating whitespace so a URL split across chunks is never published.
+                            if let Some(end)=tail.find(|c:char|c.is_whitespace()||c.is_control())
+                                && let url=&tail[..end]
+                                && let Ok(parsed)=reqwest::Url::parse(url)
                                 && parsed.scheme()=="https" && matches!(parsed.host_str(),Some("claude.com"|"claude.ai"|"platform.claude.com"))
-                                && parsed.query_pairs().any(|(k,v)|k=="code_challenge"&&!v.is_empty()) {
+                                && parsed.path().ends_with("/oauth/authorize")
+                                && parsed.query().is_some_and(|q|!q.is_empty()) {
                                 ctx.update_operation(&op,|o|{o.authorization_url=Some(url.into());o.status="waiting_for_authorization".into();o.message="Open the authorization page, then paste the returned code when prompted".into();o.accepts_code=output.contains("Paste code");});
                             }
                         }
