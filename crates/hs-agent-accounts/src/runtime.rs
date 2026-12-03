@@ -502,8 +502,10 @@ impl Context {
             {
                 eprintln!("Runtime version check for {provider} failed: {}", error.message);
             }
+            // A cancelled change (by the operator or a service stop) is not a runtime failure.
             if let Err(e) = &result
                 && selected.is_some()
+                && e.code != "cancelled"
                 && let Ok(Some(mut runtime)) = ctx.db.runtime(&provider)
             {
                 runtime.last_error = Some(e.clone());
