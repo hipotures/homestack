@@ -61,6 +61,8 @@ pub fn command(binary: &Path, profile: &Path, provider: &str) -> tokio::process:
         .env("ENABLE_CLAUDEAI_MCP_SERVERS", "false")
         .env("CLAUDE_CODE_AUTO_CONNECT_IDE", "0")
         .env("CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL", "1")
+        // The shortened sign-in link does not lead to the page that displays the code to paste.
+        .env("CLAUDE_CODE_FULL_SIGN_IN_LINK", "1")
         .env("USE_BUILTIN_RIPGREP", "0")
         .current_dir(profile.join("work"))
         .kill_on_drop(true)
