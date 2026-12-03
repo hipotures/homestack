@@ -406,17 +406,26 @@ impl Context {
                 if !rollback && older {
                     return Err(Failure::new("confirmation_required", "Use the confirmed rollback action to select an older runtime"));
                 }
-                let p = ctx.db.profiles()?.into_iter().find(|p| {
+                // Without an authenticated profile the candidate is verified by its version alone, so a
+                // runtime upgrade stays possible when it is what authentication needs.
+                let verifier = ctx.db.profiles()?.into_iter().find(|p| {
                     p.provider == provider && p.enabled && !p.deleting && p.auth_status == "authenticated"
-                }).ok_or_else(|| Failure::new(
-                    "verification_blocked", "Enable and authenticate a profile before changing runtimes; the active pin is retained",
-                ))?;
-                let lock = ctx.lock(&p.id);
-                let _profile = lock.lock().await;
-                let p = ctx.db.profile(&p.id)?;
-                if !p.enabled || p.deleting || p.auth_status != "authenticated" {
-                    return Err(Failure::new("verification_blocked", "The verification profile is no longer available"));
-                }
+                });
+                let lock = verifier.as_ref().map(|p| ctx.lock(&p.id));
+                let _profile = match &lock {
+                    Some(lock) => Some(lock.lock().await),
+                    None => None,
+                };
+                let p = match verifier {
+                    Some(p) => {
+                        let p = ctx.db.profile(&p.id)?;
+                        if !p.enabled || p.deleting || p.auth_status != "authenticated" {
+                            return Err(Failure::new("verification_blocked", "The verification profile is no longer available"));
+                        }
+                        Some(p)
+                    }
+                    None => None,
+                };
                 let parent = ctx.root.join("runtimes").join(&provider);
                 let destination = parent.join(selected);
                 let binary = if retained {
@@ -435,8 +444,13 @@ impl Context {
                     process::directory(&stage)?;
                     candidate(&ctx, &provider, selected, &stage).await?
                 };
-                ctx.update_operation(&id, |o| o.message = "Runtime starts correctly; verifying real account limits".into());
-                let snapshot = process::bounded(&cancel, 60, ctx.provider(&provider)?.probe(&ctx, &p, Some(&binary))).await?;
+                let snapshot = match &p {
+                    Some(p) => {
+                        ctx.update_operation(&id, |o| o.message = "Runtime starts correctly; verifying real account limits".into());
+                        Some(process::bounded(&cancel, 60, ctx.provider(&provider)?.probe(&ctx, p, Some(&binary))).await?)
+                    }
+                    None => None,
+                };
                 if cancel.is_cancelled() {
                     return Err(Failure::new("cancelled", "Runtime change cancelled before activation"));
                 }
@@ -453,13 +467,20 @@ impl Context {
                 runtime.version = selected.clone();
                 runtime.verified_at = Some(now());
                 runtime.last_error = None;
-                runtime.last_result = Some(if rollback {
-                    "Rollback verified with a real account-limits probe"
-                } else {
-                    "Upgrade verified with a real account-limits probe"
-                }.into());
-                // One database transaction publishes both the new pin and its real observation.
-                ctx.db.activate_runtime(&runtime, &p, &snapshot, ctx.telegram.is_some())?;
+                runtime.last_result = Some(format!(
+                    "{} verified {}",
+                    if rollback { "Rollback" } else { "Upgrade" },
+                    if snapshot.is_some() {
+                        "with a real account-limits probe"
+                    } else {
+                        "by its version only; no authenticated profile was available"
+                    }
+                ));
+                match (&p, &snapshot) {
+                    // One database transaction publishes both the new pin and its real observation.
+                    (Some(p), Some(snapshot)) => ctx.db.activate_runtime(&runtime, p, snapshot, ctx.telegram.is_some())?,
+                    _ => ctx.db.save_runtime(&runtime)?,
+                }
                 // Retain both installations so the operator can reverse this change.
                 if let Ok(entries) = std::fs::read_dir(&parent) {
                     for entry in entries.flatten() {
