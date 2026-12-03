@@ -249,6 +249,8 @@ impl Provider for Claude {
             let mut child = Process::spawn(command)?;
             let result=async {
             let mut output=String::new();
+            // Output after a submitted code must not reopen the code prompt.
+            let mut submitted=false;
             loop {
                 tokio::select! {
                     chunk=child.chunk()=>{
@@ -256,7 +258,7 @@ impl Provider for Claude {
                         if chunk.is_empty() {break;}
                         if output.len()+chunk.len()>64*1024 {return Err(Failure::new("protocol_failure","Claude authentication output exceeded the size limit"));}
                         output.push_str(&String::from_utf8_lossy(&chunk));
-                        if let Some(start)=output.find("https://") {
+                        if !submitted && let Some(start)=output.find("https://") {
                             let tail=&output[start..];
                             // Wait for the terminating whitespace so a URL split across chunks is never published.
                             if let Some(end)=tail.find(|c:char|c.is_whitespace()||c.is_control())
@@ -271,6 +273,7 @@ impl Provider for Claude {
                     },
                     code=codes.recv()=>{
                         let code=code.ok_or_else(||Failure::new("cancelled","Authentication input closed"))?;
+                        submitted=true;
                         child.input.write_all(format!("{code}\n").as_bytes()).await.map_err(|_|Failure::new("authentication_failed","Claude login input closed"))?;
                         ctx.update_operation(&op,|o|{o.accepts_code=false;o.message="Verifying authorization code".into();});
                     }
