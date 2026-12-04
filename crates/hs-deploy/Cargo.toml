@@ -15,7 +15,7 @@ hickory-resolver = "0.26.3"
 hs-core = { version = "0.1.0", path = "../hs-core" }
 hs-model = { version = "0.1.0", path = "../hs-model" }
 rustls-platform-verifier = "0.7.1"
-rustls = { version = "0.23.45", default-features = false, features = ["aws_lc_rs", "std"] }
+rustls = { version = "0.23.45", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std"] }
 hs-client = { version = "0.1.0", path = "../hs-client" }
 hs-pve = { version = "0.1.0", path = "../hs-pve" }
 hs-service-status = { path = "../hs-service-status" }
