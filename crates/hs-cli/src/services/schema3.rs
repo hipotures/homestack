@@ -22,6 +22,7 @@ pub struct Contract {
     pub always_numbered: bool,
     pub homestack_telemetry: bool,
     pub devices: hs_deploy::devices::Devices,
+    pub host_dbus: bool,
     pub configuration: Option<Configuration>,
 }
 
@@ -188,6 +189,7 @@ pub fn parse(service: &str, defaults: &str, inputs: &str, directory: &str) -> Re
             "configuration",
             "telemetry",
             "devices",
+            "host_dbus",
         ],
     )?;
     if let Some(fields) = inputs["inputs"].as_array() {
@@ -211,6 +213,11 @@ pub fn parse(service: &str, defaults: &str, inputs: &str, directory: &str) -> Re
             .map(|v| decode(v, "service.runtime.devices"))
             .transpose()?
             .unwrap_or_default(),
+        host_dbus: match service["runtime"].get("host_dbus") {
+            None => false,
+            Some(Value::Bool(value)) => *value,
+            Some(_) => return Err("service.runtime.host_dbus: expected a boolean".into()),
+        },
         homestack_telemetry: match service["runtime"].get("telemetry") {
             None => false,
             Some(value) if value.as_str() == Some("homestack") => true,
@@ -240,6 +247,7 @@ pub fn parse(service: &str, defaults: &str, inputs: &str, directory: &str) -> Re
     runtime_map.remove("configuration");
     runtime_map.remove("telemetry");
     runtime_map.remove("devices");
+    runtime_map.remove("host_dbus");
     runtime_map.insert(
         "resources".into(),
         defaults
@@ -448,7 +456,10 @@ impl Contract {
         let mut ids = BTreeSet::new();
         let mut targets = BTreeSet::new();
         if let Some(config) = &self.configuration {
-            if config.delivery.kind != "environment-json" || !environment_name(&config.delivery.variable) {
+            if config.delivery.kind != "environment-json"
+                || !environment_name(&config.delivery.variable)
+                || (self.host_dbus && config.delivery.variable == super::host_dbus::VARIABLE)
+            {
                 return Err("runtime.configuration.delivery: expected environment-json and a valid variable".into());
             }
             targets.insert(format!("env:{}", config.delivery.variable));
@@ -531,7 +542,8 @@ impl Contract {
             }
             let target = match &input.target {
                 Target::Environment { variable } => {
-                    if !environment_name(variable)
+                    if (self.host_dbus && variable == super::host_dbus::VARIABLE)
+                        || !environment_name(variable)
                         || (super::deploy::secret_name(&variable.to_ascii_uppercase())
                             && !matches!(input.kind, Kind::Secret | Kind::Key))
                     {

@@ -7,6 +7,7 @@ pub mod dns;
 pub mod draft;
 pub mod github;
 pub mod homestack_update;
+mod host_dbus;
 pub mod instance;
 pub mod lifecycle;
 pub mod manifest;

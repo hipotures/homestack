@@ -155,6 +155,7 @@ async fn safe_config(
     instance: &Instance,
     cfg: &Value,
     application: &[(String, String)],
+    host_dbus: bool,
 ) -> Result<(bool, Value), CoreError> {
     if cfg.get("lock").is_some()
         || cfg.get("protection").is_some_and(|v| v.as_u64() != Some(0))
@@ -186,6 +187,9 @@ async fn safe_config(
             extra.join(", ")
         )));
     }
+    if host_dbus {
+        super::host_dbus::validate(cfg, instance.ctid).map_err(CoreError::Refused)?;
+    }
     let allowed_lxc = [
         "lxc.init.uid",
         "lxc.init.gid",
@@ -195,13 +199,14 @@ async fn safe_config(
     ];
     if cfg.get("lxc").is_some_and(|lxc| {
         lxc.as_array().is_none_or(|entries| {
-            entries
-                .iter()
-                .any(|entry| entry[0].as_str().is_none_or(|key| !allowed_lxc.contains(&key)))
+            entries.iter().any(|entry| {
+                !entry[0].as_str().is_some_and(|key| allowed_lxc.contains(&key))
+                    && !(host_dbus && super::host_dbus::environment(entry))
+            })
         })
     }) {
         return Err(CoreError::Refused(
-            "Custom LXC configuration requires manual review".to_owned(),
+            "Unsupported custom LXC configuration; only declared host D-Bus environment entries and image runtime identity are supported".to_owned(),
         ));
     }
     hs_deploy::devices::read(cfg).map_err(CoreError::Refused)?;
@@ -489,6 +494,10 @@ pub async fn plan(
                     .push(format!("Device {slot}: {action} {}", device.property()));
             }
         }
+        if host_dbus(source) {
+            plan.lines
+                .push("  Host D-Bus /host-dbus · system bus environment retained".into());
+        }
         if target.held {
             plan.lines.push(format!(
                 "An earlier update stopped while CT {} was gone; its home waits in CT {}.",
@@ -585,13 +594,21 @@ async fn review(
         } else {
             Vec::new()
         };
-        let reviewed = reviewed_state(pve, &target, &plan.image, &plan.digest, &application)
+        let reviewed = reviewed_state(pve, &target, &plan.image, &plan.digest, &application, host_dbus(source))
             .await
             .map_err(safety_message)?;
         plan.reviewed.insert(target.ctid, reviewed);
         plan.targets.push(target);
     }
     Ok(())
+}
+
+fn host_dbus(source: &Source) -> bool {
+    source
+        .manifest
+        .schema3
+        .as_ref()
+        .is_some_and(|contract| contract.host_dbus)
 }
 
 fn effective_devices(source: &Source, target: &Instance) -> Result<hs_deploy::devices::Devices, String> {
@@ -995,6 +1012,7 @@ async fn reviewed_state(
     image: &str,
     digest: &str,
     application: &[(String, String)],
+    host_dbus: bool,
 ) -> Result<Reviewed, CoreError> {
     let resources = pve.get("/cluster/resources", &[("type", "vm")]).await?;
     let resources = resources
@@ -1079,8 +1097,14 @@ async fn reviewed_state(
         }
         let mut subject = target.clone();
         subject.ctid = id;
-        let (running, pending) =
-            safe_config(pve, &subject, &cfg, if id == target.ctid { application } else { &[] }).await?;
+        let (running, pending) = safe_config(
+            pve,
+            &subject,
+            &cfg,
+            if id == target.ctid { application } else { &[] },
+            host_dbus && id == target.ctid,
+        )
+        .await?;
         pending_environment |= pending.get("env").is_some();
         let mut volume_check = cfg.clone();
         for key in root_image::temporary_fields(&cfg, target.ctid).map_err(CoreError::Refused)? {
@@ -1097,7 +1121,7 @@ async fn reviewed_state(
             has_extra_mounts = extra;
             mounts = persistent;
         }
-        if !extra {
+        if !extra && !host_dbus {
             recreate::mounts(&volume_check).map_err(CoreError::Refused)?;
         } else if target.held || id == recreate::HOLDER_ID {
             return Err(CoreError::Refused(
@@ -1203,7 +1227,7 @@ async fn reviewed_state(
     }))
     .map_err(|_| CoreError::Refused("Cannot bind replacement configuration".to_owned()))?;
     Ok(Reviewed {
-        root_image: root_image_operation || has_extra_mounts,
+        root_image: root_image_operation || has_extra_mounts || host_dbus,
         mounts,
         fingerprint: Sha256::digest(bytes).into(),
         pending_environment,
@@ -1243,7 +1267,7 @@ async fn one(
     } else {
         Vec::new()
     };
-    let current = reviewed_state(pve, target, &plan.image, &plan.digest, &application)
+    let current = reviewed_state(pve, target, &plan.image, &plan.digest, &application, host_dbus(source))
         .await
         .map_err(safety_message)?;
     if current != *reviewed {
@@ -1380,6 +1404,9 @@ async fn one(
     }
     if reviewed.root_image {
         let cfg = root_image::config(pve, node, ctid).await?;
+        if host_dbus(source) {
+            super::host_dbus::validate(&cfg, ctid)?;
+        }
         if root_image::persistent_mounts(&cfg, ctid)? != reviewed.mounts {
             return Err(format!("CT {ctid}: persistent mount restoration failed; container left stopped").into());
         }

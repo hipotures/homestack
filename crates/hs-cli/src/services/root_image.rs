@@ -190,6 +190,7 @@ pub async fn replace(
     let mut original = config(pve, node, id).await?;
     let devices = hs_deploy::devices::read(&original)?;
     let mounts = persistent_mounts(&original, id)?;
+    let lxc = original["lxc"].clone();
     if text(&original, "description").trim_end() == spec.description.trim_end() && old_root(&original)?.is_none() {
         return Ok(());
     }
@@ -387,7 +388,8 @@ pub async fn replace(
         put(pve, node, id, &original, &fields).await?;
         original = config(pve, node, id).await?;
     }
-    if hs_deploy::devices::read(&original)? != devices
+    if original["lxc"] != lxc
+        || hs_deploy::devices::read(&original)? != devices
         || persistent_mounts(&original, id)? != mounts
         || volume(text(&original, "rootfs")) == volume(&old)
     {

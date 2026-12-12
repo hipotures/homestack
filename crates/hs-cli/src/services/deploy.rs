@@ -743,6 +743,9 @@ pub async fn plan(
         Err(error) => plan.problems.push(error),
     }
     if let Some(contract) = &manifest.schema3 {
+        if contract.host_dbus {
+            plan.problems.push(super::host_dbus::ATTACH_REQUIRED.into());
+        }
         if let Err(error) = hs_deploy::devices::require_deploy_token_access(&contract.devices) {
             plan.problems.push(error);
         }
@@ -1500,6 +1503,9 @@ async fn run(
         return Err("The plan has problems; review it again".to_owned());
     }
     if let Some(contract) = &source.manifest.schema3 {
+        if contract.host_dbus {
+            return Err(super::host_dbus::ATTACH_REQUIRED.into());
+        }
         hs_deploy::devices::require_deploy_token_access(&contract.devices)?;
         let expected = contract.resolve(&plan.application)?;
         if expected.iter().any(|entry| !plan.environment.contains(entry)) {
