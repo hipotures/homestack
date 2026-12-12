@@ -14,6 +14,7 @@ use super::state::{App, Request};
 use crate::app::valid_name;
 
 const EXISTING_KEYS: &str = "Apply the keys already configured in the VM";
+const IMAGE_CHOICE_NOTE: &str = "← → choose the image; ↵ shows what is done.";
 /// The pools' final address octets; their subnet comes from server configuration.
 const WORKSPACE_POOLS: [(&str, (u32, u32)); 2] = [("homestack", (10, 199)), ("homestack-test", (200, 254))];
 
@@ -587,15 +588,14 @@ impl App {
 
     /// Enter on a server container: the reinstall box for it, or for every
     /// marked one when it is marked; the images are read first.
-    pub(super) fn open_reinstall(&mut self) -> Option<Request> {
-        let entry = self
-            .selected_entry()
-            .filter(|entry| self.image_container(entry))?
-            .clone();
+    pub(super) fn open_reinstall(&mut self) {
+        let Some(entry) = self.selected_entry().filter(|entry| self.image_container(entry)) else {
+            return;
+        };
         if let Some(action) = &self.action {
             let line = format!("one action at a time: {} is still open", action.title());
             self.log("", &line);
-            return None;
+            return;
         }
         let servers: Vec<(u32, String)> = if self.marked.contains(&entry.vmid) {
             self.status
@@ -612,13 +612,13 @@ impl App {
         } else {
             vec![(entry.vmid, entry.name.clone().unwrap_or_default())]
         };
-        self.open_image_update(servers)
+        self.open_image_update(servers);
     }
 
     /// The existing image selector shared by API, Site and deployed services.
-    pub fn open_image_update(&mut self, mut servers: Vec<(u32, String)>) -> Option<Request> {
+    pub fn open_image_update(&mut self, mut servers: Vec<(u32, String)>) {
         if self.action.is_some() || self.setup.is_some() {
-            return None;
+            return;
         }
         self.overlay = None;
         servers.sort_unstable();
@@ -631,32 +631,29 @@ impl App {
             vmid: None,
             name: names.join(", "),
             stage: Stage::Form(Form {
-                fields: vec![Field::choice(
-                    "Image",
-                    Vec::new(),
-                    "← → choose the image; ↵ shows what is done.",
-                )],
+                fields: vec![Field::choice("Image", Vec::new(), IMAGE_CHOICE_NOTE)],
                 focus: 0,
                 error: None,
             }),
             hidden: false,
-            targets: targets.clone(),
+            targets,
         });
-        Some(Request::Images(targets))
     }
 
-    /// The images for the reinstall box of `targets`: its choice, newest
-    /// first.
-    pub fn set_images(&mut self, targets: &[u32], images: Result<Images, String>) {
-        let Some(action) = self
-            .action
-            .as_mut()
-            .filter(|action| action.kind == Kind::Reinstall && action.targets == targets)
+    /// Refresh the published list while keeping the selected image by reference.
+    pub fn set_images(&mut self, images: Result<Images, String>) {
+        let Some(Action {
+            kind: Kind::Reinstall,
+            stage: Stage::Form(form),
+            ..
+        }) = &mut self.action
         else {
             return;
         };
-        if let (Stage::Form(form), Ok(images)) = (&mut action.stage, &images) {
-            // An Enter pressed while the images were read no longer applies.
+        if images.is_err() && self.images.as_ref().is_some_and(Result::is_ok) {
+            return;
+        }
+        if let Ok(images) = &images {
             form.error = None;
             if let Some(Field {
                 input: Input::Choice { options, index },
@@ -664,11 +661,21 @@ impl App {
                 ..
             }) = form.fields.first_mut()
             {
-                if images.resume.is_some() {
-                    *note = "↵ reviews the interrupted update; confirmation resumes it.".to_owned();
+                let selected = self
+                    .images
+                    .as_ref()
+                    .and_then(|result| result.as_ref().ok())
+                    .and_then(|previous| previous.published.get(*index));
+                *index = selected
+                    .and_then(|selected| images.published.iter().position(|image| image.image == selected.image))
+                    .unwrap_or(0);
+                *note = if images.resume.is_some() {
+                    "↵ reviews the interrupted update; confirmation resumes it."
+                } else {
+                    IMAGE_CHOICE_NOTE
                 }
+                .to_owned();
                 *options = images.published.iter().map(|image| image.label()).collect();
-                *index = 0;
             }
         }
         self.images = Some(images);

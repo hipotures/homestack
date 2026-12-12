@@ -2777,7 +2777,8 @@ impl super::state::App {
     /// Enter or `e` on a running workspace: the setup box, connecting first.
     pub(super) fn open_setup(&mut self) -> Option<super::state::Request> {
         if self.selected_entry().is_some_and(super::acting::is_site) {
-            return self.open_reinstall();
+            self.open_reinstall();
+            return None;
         }
         // Other containers are services, not workspaces: no setup, and no
         // update until a service workflow manages them.

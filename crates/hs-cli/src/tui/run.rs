@@ -14,7 +14,7 @@ use ratatui::backend::CrosstermBackend;
 use serde_json::Value;
 use tokio::sync::mpsc;
 
-use super::action::{Decision, Desktop, Kind, Progress, work};
+use super::action::{Decision, Desktop, Kind, Progress, Stage, work};
 use super::draw::draw;
 use super::install::{AskView, Mode};
 use super::installing::{self, Command, Setup};
@@ -28,6 +28,7 @@ use crate::{AppError, config, view};
 
 /// How often the status is read.
 const REFRESH: Duration = Duration::from_secs(10);
+const IMAGE_REFRESH: Duration = Duration::from_secs(30);
 
 /// What a background task brings back.
 enum Update {
@@ -61,8 +62,6 @@ enum Update {
     Action(Progress),
     /// The server's pools, default home size (MiB) and workspace network.
     Defaults(Option<String>, Option<String>, Option<u64>, hs_model::config::Network),
-    /// The images of the reinstall box of these containers.
-    Images(Vec<u32>, Result<super::reinstall::Images, String>),
 }
 
 /// The terminal in raw mode on the alternate screen; put back on drop,
@@ -560,7 +559,6 @@ fn start(request: &Request, client: Option<&Arc<Client>>, ctx: &Context, updates
         | Request::Decide(_)
         | Request::Reload
         | Request::Ssh(_)
-        | Request::Images(_)
         | Request::Setup(_)
         | Request::SetupAsk(_)
         | Request::Install(_)
@@ -854,6 +852,8 @@ pub async fn run(ctx: &mut Context, options: super::Options) -> Result<i32, AppE
     // At the start and then every hour: a new API image shows up by itself.
     let mut api_check_at = std::time::Instant::now();
     let mut api_check_generation = 0_u64;
+    let mut image_read = None;
+    let mut image_refresh_at = tokio::time::Instant::now();
     let mut storage_loading = false;
     let mut storage_visible = false;
     let mut storage_next = std::time::Instant::now();
@@ -929,6 +929,29 @@ pub async fn run(ctx: &mut Context, options: super::Options) -> Result<i32, AppE
         app.today = clock.today();
         details.update(app.details_target(), connection.client.as_ref());
         let deployment = deploy_toml(ctx);
+        if let Some(action) = &app.action
+            && action.kind == Kind::Reinstall
+            && matches!(action.stage, Stage::Form(_))
+        {
+            let now = tokio::time::Instant::now();
+            if image_read.is_none() && now >= image_refresh_at {
+                image_refresh_at = now + IMAGE_REFRESH;
+                let path = deployment.clone();
+                let targets = action.targets.clone();
+                let offset = clock.offset;
+                image_read = Some(Box::pin(async move {
+                    tokio::time::timeout(
+                        Duration::from_secs(120),
+                        super::reinstall::read(&path, &targets, offset),
+                    )
+                    .await
+                    .unwrap_or_else(|_| Err("Image check timed out".to_owned()))
+                }));
+            }
+        } else {
+            image_read = None;
+            image_refresh_at = tokio::time::Instant::now();
+        }
         if !api_check_started
             && std::time::Instant::now() >= api_check_at
             && app.install.is_none()
@@ -1256,28 +1279,12 @@ pub async fn run(ctx: &mut Context, options: super::Options) -> Result<i32, AppE
                                             .collect(),
                                         _ => config.instances.iter().map(|instance| (instance.ctid, instance.name.clone())).collect(),
                                     };
-                                    if let Some(Request::Images(targets)) = app.open_image_update(servers) {
-                                        let updates = updates.clone();
-                                        let offset = clock.offset;
-                                        tokio::spawn(async move {
-                                            let images = super::reinstall::read(&path, &targets, offset).await;
-                                            let _ = updates.send(Update::Images(targets, images));
-                                        });
-                                    }
+                                    app.open_image_update(servers);
                                 }
                                 Err(error) => app.overlay = Some(Overlay::Report {
                                     title: "Update API containers".to_owned(), lines: vec![error],
                                 }),
                             }
-                        }
-                        Request::Images(targets) => {
-                            let updates = updates.clone();
-                            let deploy_toml = deploy_toml(ctx);
-                            let offset = clock.offset;
-                            tokio::spawn(async move {
-                                let images = super::reinstall::read(&deploy_toml, &targets, offset).await;
-                                let _ = updates.send(Update::Images(targets, images));
-                            });
                         }
                         Request::Act(start) if start.kind == Kind::Addkey && start.parameters["alien_ssh"].is_string() => {
                             if let (Some(client), Some(desktop)) = (connection.client.clone(), connection.desktop.clone()) {
@@ -1586,13 +1593,6 @@ pub async fn run(ctx: &mut Context, options: super::Options) -> Result<i32, AppE
                     app.set_storage_json(result);
                 }
                 Update::Servers(servers) => app.set_servers(servers),
-                Update::Images(targets, images) => {
-                    if let Ok(images) = &images {
-                        let names: Vec<&str> = images.servers.iter().map(|server| server.name.as_str()).collect();
-                        app.log(&clock.now(), &format!("images for {}: {}", names.join(", "), images.timing));
-                    }
-                    app.set_images(&targets, images);
-                }
                 Update::Defaults(pool, gold_pool, home, network) => {
                     app.pool = pool;
                     app.gold_pool = gold_pool;
@@ -1679,6 +1679,23 @@ pub async fn run(ctx: &mut Context, options: super::Options) -> Result<i32, AppE
             },
             (vmid, result) = details.receive() => {
                 let _ = app.set_details(vmid, result);
+            },
+            images = async {
+                match &mut image_read {
+                    Some(read) => read.await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                image_read = None;
+                match &images {
+                    Ok(images) if !app.images.as_ref().is_some_and(Result::is_ok) => {
+                        let names: Vec<&str> = images.servers.iter().map(|server| server.name.as_str()).collect();
+                        app.log(&clock.now(), &format!("images for {}: {}", names.join(", "), images.timing));
+                    }
+                    Err(error) => app.log(&clock.now(), &format!("Could not refresh images: {error}")),
+                    Ok(_) => {}
+                }
+                app.set_images(images);
             },
             _ = tick.tick() => app.tick(),
             _ = fast.tick(), if (app.status.is_none() && app.unreachable.is_empty())

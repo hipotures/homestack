@@ -39,8 +39,6 @@ pub enum Request {
     SetupAsk(super::setup::Ask),
     /// Give the terminal to ssh on the running workspace (step 4).
     Ssh(u32),
-    /// Read the images of these server containers and the registry's.
-    Images(Vec<u32>),
     /// Update existing API instances from the saved deployment, without root.
     UpdateApi,
     /// Copy the already loaded API responses to the terminal's clipboard.
@@ -2306,11 +2304,11 @@ impl App {
                 return None;
             }
             if key.code == KeyCode::Enter {
-                return if self.selected_entry().is_some_and(|entry| self.image_container(entry)) {
-                    self.open_reinstall()
-                } else {
-                    self.open_setup()
-                };
+                if self.selected_entry().is_some_and(|entry| self.image_container(entry)) {
+                    self.open_reinstall();
+                    return None;
+                }
+                return self.open_setup();
             }
         }
         match key.code {
