@@ -3,7 +3,7 @@ use serde_json::Value;
 
 pub const VARIABLE: &str = "DBUS_SYSTEM_BUS_ADDRESS";
 const ADDRESS: &str = "unix:path=/host-dbus/system_bus_socket";
-pub const ATTACH_REQUIRED: &str = "Host D-Bus requires an existing Proxmox bind mount of /run/dbus (or /var/run/dbus) at /host-dbus and DBUS_SYSTEM_BUS_ADDRESS=unix:path=/host-dbus/system_bus_socket. The deploy token cannot attach host paths; configure them in Proxmox before updating an existing container.";
+pub const ATTACH_REQUIRED: &str = "Host D-Bus requires exactly one existing Proxmox bind mount at /host-dbus, separate from mp0. The host directory must provide system_bus_socket. The deploy token cannot attach host paths.";
 
 pub fn environment(entry: &Value) -> bool {
     entry.as_array().is_some_and(|pair| {
@@ -20,10 +20,12 @@ pub fn validate(cfg: &Value, ctid: u32) -> Result<(), String> {
         .filter_map(|(slot, property)| {
             let mut parts = property.split(',');
             let source = parts.next()?;
-            (slot != "mp0" && parts.any(|part| part == "mp=/host-dbus")).then_some(source)
+            parts
+                .any(|part| part == "mp=/host-dbus")
+                .then_some((slot.as_str(), source))
         })
         .collect();
-    if !matches!(buses.as_slice(), ["/run/dbus" | "/var/run/dbus"]) {
+    if !matches!(buses.as_slice(), [(slot, source)] if *slot != "mp0" && source.starts_with('/')) {
         return Err(ATTACH_REQUIRED.into());
     }
     let mut values: Vec<String> = hs_deploy::node::parse_env(cfg["env"].as_str().unwrap_or_default())

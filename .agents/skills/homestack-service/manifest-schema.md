@@ -357,9 +357,10 @@ node; cross-node migration requires a separate hardware placement plan.
 
 **Host system D-Bus.**
 
-Optional `runtime.host_dbus: true` requires an existing host system bus
+Optional `runtime.host_dbus: true` requires an existing host D-Bus
 connection. The default is false; other types are rejected. The operator must
-attach `/run/dbus` (or its `/var/run/dbus` alias) as a Proxmox `mpN` bind mount
+attach the host directory that provides `system_bus_socket` (for example,
+`/run/dbus` or a dedicated D-Bus proxy directory) as a Proxmox `mpN` bind mount
 at `/host-dbus`, separate from the persistent application volume, and supply
 exactly one `DBUS_SYSTEM_BUS_ADDRESS=unix:path=/host-dbus/system_bus_socket`
 through native PVE `env` or `lxc.environment`. Application inputs and JSON
@@ -371,8 +372,9 @@ in the original container; raw configuration is checked before old-root cleanup.
 Missing, conflicting or duplicate bus settings block the update. The API token
 cannot grant host access, so new deployments declaring host D-Bus are refused;
 attach the bus in Proxmox before updating an existing container. This declaration
-gives the application access to the host system bus; enable it only for services
-that need it. It does not configure Bluetooth adapters or host D-Bus policy.
+lets the application use the D-Bus endpoint provided by the host; enable it only
+for services that need it. It does not configure Bluetooth adapters or host
+D-Bus policy.
 
 `defaults.yaml` requires `schema: 3`, `service: <id>`, `resources` with the
 schema-1 size/core fields, and `deployment` with the schema-1 fields.
