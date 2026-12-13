@@ -1611,8 +1611,11 @@ async fn apply(
                     None => Err("The Pangolin context is unavailable; review again".to_owned()),
                 };
                 match result {
-                    Ok(done) => {
+                    Ok((done, share_url)) => {
                         lines.extend(done);
+                        if let Some(url) = share_url {
+                            tell(Event::ShareableLink(url));
+                        }
                         if let Err(error) = service_pangolin::remember(&setup.token_dir, source, &plan) {
                             return fail(lines, error);
                         }
@@ -1684,6 +1687,7 @@ fn draft_of(settings: &[Setting], answers: &[Answer]) -> draft::Values {
     settings
         .iter()
         .zip(answers)
+        .filter(|(setting, _)| setting.title != service_pangolin::SHAREABLE_LINK)
         .filter(|(setting, _)| {
             setting
                 .application_input

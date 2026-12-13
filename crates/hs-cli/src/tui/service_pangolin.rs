@@ -4,6 +4,7 @@
 //! This reads Proxmox and changes only Pangolin routing through Step 7.
 
 mod private;
+mod shareable_link;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -30,6 +31,7 @@ use crate::services::{
 pub(super) const ACTION: &str = "Pangolin";
 pub(super) const DOMAIN: &str = "Pangolin domain";
 pub(super) const SUBDOMAIN: &str = "Pangolin subdomain";
+pub(super) const SHAREABLE_LINK: &str = "Pangolin Shareable Link";
 const EXPOSURE: &str = "Pangolin exposure";
 const PRIVATE_SITES: &str = "Private Sites";
 
@@ -48,6 +50,8 @@ pub(super) struct Publication {
     paired: bool,
     #[serde(default)]
     private_sites: Vec<String>,
+    #[serde(skip)]
+    replace_shareable_link: bool,
 }
 
 fn check_subdomain(value: &str) -> Result<(), String> {
@@ -92,6 +96,10 @@ pub(super) fn selected_name(settings: &[Setting], answers: &[Answer]) -> Result<
                 _ => None,
             })
             .unwrap_or_default(),
+        replace_shareable_link: settings
+            .iter()
+            .position(|s| s.title == SHAREABLE_LINK)
+            .is_some_and(|i| matches!(answers.get(i), Some(Answer::Picked(v)) if v.as_slice() == [1])),
     })
 }
 
@@ -263,6 +271,7 @@ pub(super) struct Plan {
     public_snapshot: Option<Value>,
     public_receipt: PathBuf,
     private: Option<private::Plan>,
+    shareable_link: Option<shareable_link::Plan>,
 }
 
 /// What the resource lacks of the manifest's login bypass: path rules to add
@@ -339,10 +348,10 @@ pub(super) fn settings(source: &Source) -> Vec<Setting> {
     subdomain.picked.clear();
     subdomain.text = Some(exposure.subdomain.clone());
     subdomain.check = Some(check_subdomain);
-    let mut exposure = action.clone();
-    exposure.title = EXPOSURE.into();
-    exposure.note = "Paired uses one HTTPS hostname: public Pangolin login and private Pangolin Client access through the existing Admin role. Public-only preserves external API integrations. Existing resources are never deleted by this selection.".into();
-    exposure.choices = vec![
+    let mut exposure_mode = action.clone();
+    exposure_mode.title = EXPOSURE.into();
+    exposure_mode.note = "Paired uses one HTTPS hostname: public Pangolin login and private Pangolin Client access through the existing Admin role. Public-only preserves external API integrations. Existing resources are never deleted by this selection.".into();
+    exposure_mode.choices = vec![
         ("Public + Private".into(), String::new()),
         ("Public only".into(), String::new()),
     ];
@@ -352,7 +361,15 @@ pub(super) fn settings(source: &Source) -> Vec<Setting> {
     sites.choices.clear();
     sites.picked.clear();
     sites.multiple = true;
-    vec![action, subdomain, domain, exposure, sites]
+    let mut settings = vec![action.clone(), subdomain, domain, exposure_mode, sites];
+    if exposure.shareable_link.is_some() {
+        let mut link = action;
+        link.title = SHAREABLE_LINK.into();
+        link.note = "Manage one link for this public HTTPS resource. Replace revokes the existing link and reveals a new URL after Apply.".into();
+        link.choices = vec![("Reconcile".into(), String::new()), ("Replace".into(), String::new())];
+        settings.push(link);
+    }
+    settings
 }
 
 /// Load verified domains with the same organization-scoped key used for routing.
@@ -883,6 +900,20 @@ fn plan_with_api(
         private::identifier("public", &api.ctx.identity, source, &domain)
     ));
     let resource = private::public_match(&catalog.resources, &domain)?;
+    let shareable_link = exposure
+        .shareable_link
+        .as_ref()
+        .map(|config| {
+            shareable_link::Plan::review(
+                api,
+                source,
+                &domain,
+                resource.as_ref(),
+                config,
+                publication.replace_shareable_link,
+            )
+        })
+        .transpose()?;
     let previous = resource.as_ref().map(|r| api.target(r.id)).transpose()?.flatten();
     let keep_public = publication.paired && resource.is_some() && previous.is_some();
     let public_snapshot = if publication.paired {
@@ -1016,6 +1047,7 @@ fn plan_with_api(
         body,
         bypass_paths: exposure.bypass_paths.clone(),
         bypass,
+        shareable_link,
     })
 }
 
@@ -1030,7 +1062,9 @@ impl Plan {
     }
 
     pub(super) fn unchanged(&self) -> bool {
-        self.keep_public && self.private.as_ref().is_some_and(|p| p.existing.is_some())
+        self.keep_public
+            && self.private.as_ref().is_some_and(|p| p.existing.is_some())
+            && self.shareable_link.as_ref().is_none_or(|link| !link.changes())
     }
 
     fn target_unchanged(&self) -> bool {
@@ -1097,6 +1131,9 @@ impl Plan {
         if self.bypass.enable {
             lines.push("Public rule evaluation: disabled → enabled".into());
         }
+        if let Some(link) = &self.shareable_link {
+            lines.push(link.summary());
+        }
         lines
     }
 
@@ -1154,6 +1191,9 @@ impl Plan {
         if self.bypass.enable {
             lines.push("Turn on rule evaluation for the resource".to_owned());
         }
+        if let Some(link) = &self.shareable_link {
+            lines.push(link.summary());
+        }
         lines.push(if self.container.is_some() {
             "Other access policies of an existing resource, the container, its disks and persistent volume are preserved."
                 .to_owned()
@@ -1203,7 +1243,7 @@ pub(super) async fn apply(
     pangolin: &Pangolin,
     stop: &AtomicBool,
     plan: &Plan,
-) -> Result<Vec<String>, String> {
+) -> Result<(Vec<String>, Option<super::install::ShareUrl>), String> {
     if let Some(container) = &plan.container {
         let now = instance::read(pve, container.ctid).await?;
         if internal_hostname(
@@ -1227,12 +1267,28 @@ pub(super) async fn apply(
 }
 
 /// Create or reuse the reviewed resource, its target and its bypass rules.
-fn route(pangolin: &Pangolin, stop: &AtomicBool, plan: &Plan) -> Result<Vec<String>, String> {
+fn route(
+    pangolin: &Pangolin,
+    stop: &AtomicBool,
+    plan: &Plan,
+) -> Result<(Vec<String>, Option<super::install::ShareUrl>), String> {
     let api = Api::open(pangolin, stop)?;
-    route_with_api(&api, plan)
+    let _lock = plan
+        .shareable_link
+        .as_ref()
+        .map(|_| super::pangolin_store::Storage::open(&api.ctx.key))
+        .transpose()?;
+    let (mut lines, resource) = route_with_api(&api, plan)?;
+    let mut url = None;
+    if let Some(link) = &plan.shareable_link {
+        let (status, created) = link.apply(&api, resource, &plan.domain)?;
+        lines.push(status);
+        url = created;
+    }
+    Ok((lines, url))
 }
 
-fn route_with_api(api: &Api<'_>, plan: &Plan) -> Result<Vec<String>, String> {
+fn route_with_api(api: &Api<'_>, plan: &Plan) -> Result<(Vec<String>, u64), String> {
     private::verify_destination(&plan.backend, &plan.address)?;
     let catalog = api.catalog()?;
     if !catalog
@@ -1263,7 +1319,8 @@ fn route_with_api(api: &Api<'_>, plan: &Plan) -> Result<Vec<String>, String> {
         if let Some(private) = &plan.private {
             lines.extend(private.apply(api, plan)?);
         }
-        return Ok(lines);
+        let resource = plan.resource.as_ref().ok_or("Missing reviewed Public Resource")?;
+        return Ok((lines, resource.id));
     }
     let mut lines = Vec::new();
     let resource = match (&plan.resource, &plan.create) {
@@ -1347,7 +1404,7 @@ fn route_with_api(api: &Api<'_>, plan: &Plan) -> Result<Vec<String>, String> {
     if let Some(private) = &plan.private {
         lines.extend(private.apply(api, plan)?);
     }
-    Ok(lines)
+    Ok((lines, resource))
 }
 
 /// Create or update the backend target, then verify it reads back as reviewed.

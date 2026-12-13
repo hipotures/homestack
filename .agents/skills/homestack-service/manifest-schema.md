@@ -91,6 +91,9 @@ until the manifest is fixed. Unknown keys are never ignored silently.
 | `exposure.pangolin.name` | string | yes | Pangolin resource name, 1–64 characters |
 | `exposure.pangolin.subdomain` | string | yes | DNS label `^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`; the domain is chosen at deployment |
 | `exposure.pangolin.bypass_paths` | list of strings | no | at most 16 unique Pangolin path patterns starting with `/` (e.g. `/mcp/*`) reachable without Pangolin login |
+| `exposure.pangolin.shareable_link` | mapping or empty | no | manages one native Pangolin Shareable Link for this public HTTPS resource when configured |
+| `exposure.pangolin.shareable_link.title` | string | yes, when configured | non-blank title, 1–64 characters, without control characters |
+| `exposure.pangolin.shareable_link.valid_for_seconds` | integer or empty | no | lifetime starting at link creation, 1–4294967295 seconds. Omit or leave empty for a link that never expires |
 
 A **size** is a string of a positive decimal integer followed by `M` (MiB) or
 `G` (GiB), e.g. `256M`, `2G`. No bare numbers, fractions or other units.
@@ -143,6 +146,39 @@ path `/.well-known/homestack/status` is never routed publicly. Each
 resource's own policy, and rule evaluation is turned on; Publish reviews only
 the rules still missing. The service itself must authenticate those paths,
 for example with a generated `key` input.
+
+### Pangolin Shareable Link
+
+The `shareable_link` mapping works in schema 1 and in schema 3's
+`service.yaml`. Its enclosing `pangolin` block selects the resource. The link
+is attached to the public HTTPS resource on the selected domain and subdomain,
+even when the deployment also creates a private resource.
+
+Example exposure for B-Ring Share. Replace `http` with the service's actual
+named HTTP port and declare an HTTP health check for it.
+
+```yaml
+exposure:
+  pangolin:
+    port: http
+    name: B-Ring Share
+    subdomain: share
+    shareable_link:
+      title: B-Ring Share
+      # For a time-limited link, uncomment the following line.
+      # valid_for_seconds: 86400
+```
+
+In the deployment form, attach Pangolin, choose the verified domain
+`armum.eu`, and select **Public only** for a dedicated sharing endpoint.
+**Pangolin subdomain** defaults to the manifest's `share` and is editable.
+The native Pangolin link starts on the Pangolin dashboard domain and redirects
+to the public resource at `https://share.armum.eu`.
+
+The native link grants access to the whole selected resource without a
+Pangolin account. B-Ring Share owns the file and directory permissions for
+its own recipient links. See [Pangolin Shareable Links](../../../docs/integrations.md#manage-a-pangolin-shareable-link)
+for permissions, deployment behavior and secret handling.
 
 ## Image versions
 

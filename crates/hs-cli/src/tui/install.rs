@@ -209,6 +209,26 @@ pub struct Found {
     pub domain: Option<String>,
 }
 
+/// A Pangolin bearer URL held only by the deployment result screen.
+#[derive(Clone)]
+pub struct ShareUrl(zeroize::Zeroizing<String>);
+
+impl ShareUrl {
+    pub(super) fn new(url: String) -> Self {
+        Self(zeroize::Zeroizing::new(url))
+    }
+
+    pub(super) fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for ShareUrl {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("ShareUrl([redacted])")
+    }
+}
+
 /// What the worker tells the screen.
 #[derive(Debug, Clone)]
 pub enum Event {
@@ -231,6 +251,7 @@ pub enum Event {
     Busy(String),
     /// One more thing done in the run.
     Line(String),
+    ShareableLink(ShareUrl),
     Done {
         ok: bool,
         lines: Vec<String>,
@@ -345,6 +366,7 @@ pub struct Install {
     pub lines: Vec<String>,
     pub ok: bool,
     pub result: Vec<String>,
+    pub share_url: Option<ShareUrl>,
 }
 
 impl Install {
@@ -403,6 +425,7 @@ impl Install {
             lines: Vec::new(),
             ok: false,
             result: Vec::new(),
+            share_url: None,
         }
     }
 
@@ -499,7 +522,11 @@ impl Install {
     pub fn event(&mut self, event: Event) {
         if self.cancelling {
             match event {
-                Event::Busy(_) | Event::Line(_) | Event::Reviewed { .. } | Event::ReviewedDelta { .. } => {}
+                Event::Busy(_)
+                | Event::Line(_)
+                | Event::ShareableLink(_)
+                | Event::Reviewed { .. }
+                | Event::ReviewedDelta { .. } => {}
                 Event::Connected(_) | Event::PangolinDomains(_) | Event::Failed(_) | Event::Done { .. } => {
                     self.cancelling = false;
                     self.busy = None;
@@ -566,10 +593,18 @@ impl Install {
             }
             Event::Busy(text) => self.busy = Some(text),
             Event::Line(line) => self.lines.push(line),
+            Event::ShareableLink(url) => self.share_url = Some(url),
             Event::Done { ok, lines } => {
                 self.ok = ok;
                 self.result = lines;
                 self.stage = Stage::Done;
+                if let Some(setting) = self
+                    .settings
+                    .iter_mut()
+                    .find(|setting| setting.title == super::service_pangolin::SHAREABLE_LINK)
+                {
+                    setting.picked = vec![0];
+                }
             }
         }
     }
@@ -623,6 +658,7 @@ impl Install {
                     self.stage = Stage::Settings;
                     self.removing = false;
                     self.lines.clear();
+                    self.share_url = None;
                     (false, None)
                 }
                 // Back to the Pangolin wizard; root is let go.

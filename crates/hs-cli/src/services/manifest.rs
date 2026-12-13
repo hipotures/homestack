@@ -151,6 +151,13 @@ pub struct Pangolin {
     pub subdomain: String,
     /// Pangolin path patterns reachable without Pangolin login.
     pub bypass_paths: Vec<String>,
+    pub shareable_link: Option<ShareableLink>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShareableLink {
+    pub title: String,
+    pub valid_for_seconds: Option<i64>,
 }
 
 /// A problem at `path` (field names and list indexes from the top).
@@ -798,7 +805,11 @@ fn exposure_of(check: &mut Check, value: &Yaml, runtime: Option<&Runtime>) -> Op
     let fields = check.mapping(value, &path, &["pangolin"])?;
     let path = at(&path, "pangolin");
     let pangolin = check.required(fields, &["exposure".to_owned()], "pangolin")?;
-    let fields = check.mapping(pangolin, &path, &["port", "name", "subdomain", "bypass_paths"])?;
+    let fields = check.mapping(
+        pangolin,
+        &path,
+        &["port", "name", "subdomain", "bypass_paths", "shareable_link"],
+    )?;
     let port = check
         .required(fields, &path, "port")
         .and_then(|value| check.string(value, &at(&path, "port")));
@@ -850,5 +861,29 @@ fn exposure_of(check: &mut Check, value: &Yaml, runtime: Option<&Runtime>) -> Op
         name: name?,
         subdomain: subdomain?,
         bypass_paths,
+        shareable_link: field(fields, "shareable_link")
+            .filter(|value| !value.is_null())
+            .and_then(|value| shareable_link_of(check, value, &at(&path, "shareable_link"))),
     }))
+}
+
+fn shareable_link_of(check: &mut Check, value: &Yaml, path: &[String]) -> Option<ShareableLink> {
+    let fields = check.mapping(value, path, &["title", "valid_for_seconds"])?;
+    let title_path = at(path, "title");
+    let title = check
+        .required(fields, path, "title")
+        .and_then(|value| check.string(value, &title_path))?;
+    if title.trim().is_empty() || title.chars().count() > 64 || title.chars().any(char::is_control) {
+        check.fail(
+            &title_path,
+            "expected a non-blank title of up to 64 characters without control characters",
+        );
+    }
+    let valid_for_seconds = field(fields, "valid_for_seconds")
+        .filter(|value| !value.is_null())
+        .and_then(|value| check.integer(value, &at(path, "valid_for_seconds"), 1..=i64::from(u32::MAX)));
+    Some(ShareableLink {
+        title,
+        valid_for_seconds,
+    })
 }

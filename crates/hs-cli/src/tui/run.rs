@@ -555,6 +555,7 @@ fn start(request: &Request, client: Option<&Arc<Client>>, ctx: &Context, updates
         | Request::PangolinPermanent(_)
         | Request::PangolinSites
         | Request::CopyJson
+        | Request::CopyShareUrl
         | Request::Act(_)
         | Request::Decide(_)
         | Request::Reload
@@ -1226,6 +1227,16 @@ pub async fn run(ctx: &mut Context, options: super::Options) -> Result<i32, AppE
                                 Err(error) => format!("Cannot copy JSON: {error}"),
                             };
                             app.log(&clock.now(), &message);
+                        }
+                        Request::CopyShareUrl => {
+                            if let Some(url) = app.install.as_ref().and_then(|install| install.share_url.as_ref()) {
+                                let message = if super::clipboard::copy(&mut io::stdout(), url.as_str()).is_ok() {
+                                    "Shareable Link sent to the terminal clipboard"
+                                } else {
+                                    "Cannot copy the Shareable Link"
+                                };
+                                app.log(&clock.now(), message);
+                            }
                         }
                         Request::Act(start) if start.kind == Kind::Migrate && start.parameters["service"] == true => {
                             let (sender, mut decisions) = mpsc::unbounded_channel();

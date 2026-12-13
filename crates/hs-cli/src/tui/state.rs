@@ -43,6 +43,7 @@ pub enum Request {
     UpdateApi,
     /// Copy the already loaded API responses to the terminal's clipboard.
     CopyJson,
+    CopyShareUrl,
     TestIntegration(u64, Box<super::integrations::Editor>),
     TestPangolin(u64, String),
     DiscoverPangolin(u64, String),
@@ -899,12 +900,13 @@ impl App {
         }
     }
 
-    /// What the install worker tells; it all goes to the log too.
+    /// What the install worker tells, with secrets excluded from the log.
     pub fn install_event(&mut self, event: super::install::Event) {
         use super::install::Event;
         let time = self.clock.clone();
         match &event {
             Event::Line(line) => self.log(&time, line.trim_start_matches("- ")),
+            Event::ShareableLink(_) => {}
             Event::Busy(text) => self.log(&time, &format!("install: {text}")),
             Event::Failed(error) => self.log(&time, &format!("install: {error}")),
             Event::Connected(found) | Event::PangolinDomains(found) => {
@@ -2088,6 +2090,13 @@ impl App {
             return Some(Request::Quit);
         }
         if key.code == KeyCode::F(3) {
+            if self
+                .install
+                .as_ref()
+                .is_some_and(|install| install.stage == super::install::Stage::Done && install.share_url.is_some())
+            {
+                return Some(Request::CopyShareUrl);
+            }
             return Some(Request::CopyJson);
         }
         if let Some(asking) = self.asking.as_mut() {

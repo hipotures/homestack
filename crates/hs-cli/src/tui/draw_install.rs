@@ -61,7 +61,11 @@ pub(super) fn screen(buf: &mut Buffer, area: Rect, app: &App, install: &Install)
     let sides = Sides {
         bottom_left: buttons(install),
         bottom_right: vec![
-            Control::named("F2", "copy", crossterm::event::KeyCode::F(2)),
+            if install.stage == Stage::Done && install.share_url.is_some() {
+                Control::named("F3", "copy link", KeyCode::F(3))
+            } else {
+                Control::named("F2", "copy", KeyCode::F(2))
+            },
             Control::plain(&counter),
         ],
         focused: true,
@@ -1127,6 +1131,27 @@ fn done(buf: &mut Buffer, inner: Rect, app: &App, install: &Install) {
     };
     write(buf, x, inner.y + 1, width, heading, style.add_modifier(Modifier::BOLD));
     let mut row = 3;
+    if let Some(url) = &install.share_url
+        && width > 0
+    {
+        write(
+            buf,
+            x,
+            at(inner.y, row),
+            width,
+            "Shareable Link URL · secret · F3 to copy",
+            text,
+        );
+        row += 1;
+        // The serialized HTTPS URL consists of ASCII bytes.
+        for chunk in url.as_str().as_bytes().chunks(usize::from(width)) {
+            if let Ok(piece) = std::str::from_utf8(chunk) {
+                write(buf, x, at(inner.y, row), width, piece, text);
+                row += 1;
+            }
+        }
+        row += 1;
+    }
     for line in &install.result {
         let mark = if install.ok { "✓ " } else { "  " };
         for piece in wrap(&format!("{mark}{line}"), usize::from(width)) {

@@ -507,7 +507,7 @@ protect credentials and recovery metadata. Other processes running as the same
 desktop user can access these files. Secrets never enter TOML, logs, diagnostics,
 command arguments, Git, the VPS or PVE nodes.
 
-The standard 33-action profile includes blueprint application and the resource
+The standard 36-action profile includes blueprint application and the resource
 management actions reviewed against Pangolin source revision
 `0842e6df53e898759ed05b77086ddd3c673b6149`:
 
@@ -524,6 +524,7 @@ management actions reviewed against Pangolin source revision
 | Private Resource creation | `createSiteResource` |
 | Resource authorization inspection | `listResourceRoles`, `listResourceUsers` |
 | Organization roles and users | `listRoles`, `listUsers` |
+| Shareable Links | `listAccessTokens`, `generateAccessToken`, `deleteAcessToken` |
 
 The six read-only discovery and authorization actions were verified against
 Pangolin 1.26.0. Private Resource creation requires `createSiteResource`; the
@@ -647,6 +648,58 @@ complete resource is found, a new review reuses it. If no resource appears, the
 review identifies the marker for explicit recovery after inspecting Pangolin.
 A public creation receipt allows a later review to finish its missing target
 without adopting an unrelated manually created resource.
+
+### Manage a Pangolin Shareable Link
+
+Set `exposure.pangolin.shareable_link` in the
+[service manifest](../.agents/skills/homestack-service/manifest-schema.md#pangolin-shareable-link)
+and attach Pangolin in the service's deployment settings. HomeStack uses the
+numeric ID of the selected public HTTPS resource under the verified Pangolin
+domain. Pangolin shows the resulting link under **Share Access Without
+Accounts**. Managing the link leaves the resource's authentication and rules
+unchanged. Anyone with the valid link can access that resource without a
+Pangolin account.
+
+Refresh and merge the required permissions in **Step 7: HomeStack API key**
+before deploying with an existing key. Link operations add these minimum
+organization-scoped Integration API actions to the permissions already used
+to discover, verify and publish public resources (`listResources`,
+`getResource`, and `createResource` for creation):
+
+| Action | Integration API request |
+| --- | --- |
+| `listAccessTokens` | `GET /v1/public-resource/{resourceId}/access-tokens` |
+| `generateAccessToken` | `POST /v1/public-resource/{resourceId}/access-token` |
+| `deleteAcessToken` | `DELETE /v1/access-token/{accessTokenId}` when replacing a managed link |
+
+`deleteAcessToken` uses Pangolin's spelling. The route and permission names
+are defined in the [Pangolin 1.26.0 Integration API router](https://github.com/fosrl/pangolin/blob/1.26.0/server/routers/integration.ts).
+
+**Reconcile** keeps a matching active link and displays its expiry. Pangolin
+returns the secret only at creation. HomeStack identifies its link by a marker
+in the Pangolin description, so an unrelated link with the same title stays
+independent. If the managed link is deleted or expired, the next deployment
+creates a new one. Changing the title or lifetime of an active managed link
+plans a replacement. Removing the manifest option stops managing the link.
+Revoke the link in Pangolin if it should stop granting access.
+
+To issue a fresh URL, select **Pangolin Shareable Link → Replace**, then review
+and apply. This revokes the existing URL before creating its replacement. If
+creation is interrupted, review again to see what Pangolin retained. Apply
+link changes from one desktop at a time because the Pangolin creation
+endpoint does not enforce uniqueness on the management marker.
+
+The result displays the full secret URL, with **F3** to copy it through the
+terminal clipboard. Copy it before leaving the result. HomeStack keeps the URL
+out of its journal, drafts and deployment files. The URL starts at Pangolin's
+configured dashboard origin, then redirects to the HTTPS resource. A service
+such as B-Ring Share generates its own recipient URLs under its public
+hostname and enforces each recipient's access separately.
+
+To verify on a disposable deployment, first apply and check that Pangolin shows
+the public resource and one managed link. Apply again and confirm that the link
+is kept with no new URL. Delete that link in Pangolin, then review and apply
+again to confirm creation and a different URL.
 
 ### Step 8: Pangolin Site connectors
 
