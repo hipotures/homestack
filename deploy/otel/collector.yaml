@@ -136,6 +136,7 @@ processors:
       - context: datapoint
         statements:
           - set(attributes["collector_instance"], resource.attributes["homestack.collector.instance"])
+          - set(attributes["otel_schema"], "2")
           - set(attributes["token_type"], Substring(metric.name, Len("codex.response.tokens."), Len(metric.name) - Len("codex.response.tokens.")))
           - merge_maps(attributes, ExtractPatterns(attributes["homestack.codex_dimensions"], "^(?P<model>[^|]*)\\|(?P<effort>.*)$"), "upsert")
           - delete_key(attributes, "homestack.codex_dimensions")

@@ -78,16 +78,7 @@ fn selector(metrics: &[&Instrument]) -> String {
 /// Delta gauge sums over `window`. `sum_over_time` drops `__name__`, so each
 /// instrument's name is restored as the `instrument` label.
 fn response_sums(metrics: &[&Instrument], window: &str, groups: &str) -> String {
-    let parts: Vec<String> = metrics
-        .iter()
-        .map(|m| {
-            format!(
-                "label_replace(sum_over_time({}[{window}]), \"instrument\", \"{}\", \"\", \"\")",
-                selector(&[m]),
-                m.name
-            )
-        })
-        .collect();
+    let parts: Vec<String> = metrics.iter().map(|m| rules::response_expr(&m.name, window)).collect();
     format!("sum by ({groups}) ({})", parts.join(" or "))
 }
 pub fn samples(source: &Source) -> Vec<(BTreeMap<String, String>, f64, f64)> {

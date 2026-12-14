@@ -49,8 +49,26 @@ fn history(history_end: f64) -> String {
     let before = named(&format!("last_over_time({sel}[{LOOKBACK}] offset 1m)"));
     format!("(clamp_min({end} - ({before} or {end} * 0), 0) and on() (vector(time() - 60) < {history_end}))")
 }
+/// First Unix timestamp where `otel-0.1.8..0.1.13` doubled `codex_response_token_usage`
+/// (2026-10-30 15:00:00 UTC, inside the idle gap before `otel-0.1.8` rollout).
+/// Fixed collectors (`otel-0.1.15+`) tag datapoints with `otel_schema="2"` and are not halved.
+const CODEX_DOUBLE_START: f64 = 1_793_372_400.0;
+
+pub fn response_expr(name: &str, window: &str) -> String {
+    let labeled = |expr: String| format!("label_replace({expr}, \"instrument\", \"{name}\", \"\", \"\")");
+    if name == "codex_response_token_usage" {
+        let legacy = format!("sum_over_time({{__name__=\"{name}\",backfill!=\"logs\",otel_schema!=\"2\"}}[{window}])");
+        let halved = format!("({legacy} / 2 and on() (vector(time()) >= {CODEX_DOUBLE_START}))");
+        let before = format!("({legacy} and on() (vector(time()) < {CODEX_DOUBLE_START}))");
+        let fixed = format!("sum_over_time({{__name__=\"{name}\",otel_schema=\"2\"}}[{window}])");
+        let backfill = format!("sum_over_time({{__name__=\"{name}\",backfill=\"logs\"}}[{window}])");
+        labeled(format!("({halved} or {before} or {fixed} or {backfill})"))
+    } else {
+        labeled(format!("sum_over_time({{__name__=\"{name}\"}}[{window}])"))
+    }
+}
 fn response(name: &str) -> String {
-    format!("label_replace(sum_over_time({{__name__=\"{name}\"}}[1m]), \"instrument\", \"{name}\", \"\", \"\")")
+    response_expr(name, "1m")
 }
 
 /// Rule expressions without the group configuration, in evaluation order.
