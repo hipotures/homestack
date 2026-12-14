@@ -16,7 +16,14 @@ import uuid
 
 
 def docker(*args):
-    return subprocess.run(["docker", *args], check=True, capture_output=True, text=True).stdout
+    try:
+        return subprocess.run(["docker", *args], check=True, capture_output=True, text=True).stdout
+    except subprocess.CalledProcessError as error:
+        if error.stdout:
+            print(error.stdout, file=sys.stderr)
+        if error.stderr:
+            print(error.stderr, file=sys.stderr)
+        raise
 
 
 def main():
