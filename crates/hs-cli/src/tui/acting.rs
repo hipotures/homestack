@@ -604,8 +604,8 @@ impl App {
                 .filter(|other| {
                     self.marked.contains(&other.vmid)
                         && self.image_container(other)
-                        && is_site(other) == is_site(&entry)
-                        && self.common_service(other) == self.common_service(&entry)
+                        && is_site(other) == is_site(entry)
+                        && self.common_service(other) == self.common_service(entry)
                 })
                 .map(|other| (other.vmid, other.name.clone().unwrap_or_default()))
                 .collect()
