@@ -25,7 +25,7 @@ use crate::services::deploy::{self, Cluster, SiteInit, SiteReady, Source};
 use crate::services::dns::Dns;
 use crate::services::instance::{self, Instance};
 use crate::services::manifest::{Manifest, Placement, show_mib};
-use crate::services::{draft, lifecycle, public_dns, update};
+use crate::services::{draft, lifecycle, public_dns, schema3, update};
 
 // The settings by title: Instances only once there are some, Home only
 // for a service with persistence.
@@ -1147,6 +1147,59 @@ fn chosen(settings: &[Setting], answers: &[Answer], existing: usize) -> Chosen {
     }
 }
 
+/// Compare the resolved application settings with the live container configuration.
+fn application_changes(
+    contract: &schema3::Contract,
+    current: &[(String, String)],
+    desired: &[(String, String)],
+) -> Vec<String> {
+    let mut lines = Vec::new();
+    let document = |environment: &[(String, String)]| {
+        let variable = &contract.configuration.as_ref()?.delivery.variable;
+        let (_, value) = environment.iter().find(|(key, _)| key == variable)?;
+        serde_json::from_str::<Value>(value).ok()
+    };
+    let old_document = document(current);
+    let new_document = document(desired);
+    for input in &contract.inputs {
+        let (old, new) = match &input.target {
+            schema3::Target::Environment { variable } => {
+                let value = |entries: &[(String, String)]| {
+                    entries
+                        .iter()
+                        .find(|(key, _)| key == variable)
+                        .map(|(_, value)| Value::String(value.clone()))
+                };
+                (value(current), value(desired))
+            }
+            schema3::Target::ConfigJsonPointer { pointer } => (
+                old_document.as_ref().and_then(|doc| doc.pointer(pointer)).cloned(),
+                new_document.as_ref().and_then(|doc| doc.pointer(pointer)).cloned(),
+            ),
+        };
+        if old != new {
+            let display = |value: Option<&Value>| match value {
+                None => "not set".to_owned(),
+                Some(_) if matches!(input.kind, schema3::Kind::Secret | schema3::Kind::Key) => "••••••".to_owned(),
+                Some(value) => schema3::display(value),
+            };
+            lines.push(format!(
+                "  {}: {} → {}",
+                input.label,
+                display(old.as_ref()),
+                display(new.as_ref())
+            ));
+        }
+    }
+    if let Some(configuration) = &contract.configuration {
+        let variable = &configuration.delivery.variable;
+        if current.iter().find(|(key, _)| key == variable) != desired.iter().find(|(key, _)| key == variable) {
+            lines.push("  Application configuration document updated".into());
+        }
+    }
+    lines
+}
+
 /// Review the changes to the selected instances, the new instances and a
 /// Pangolin attachment; only what changes is listed.
 fn review(
@@ -1251,35 +1304,26 @@ fn review(
             match contract.resolve(values) {
                 Ok(environment) => {
                     for target in &plan.targets {
-                        if environment.iter().any(|entry| !target.environment.contains(entry)) {
-                            plan.lines.push(format!(
-                                "CT {}: apply Application configuration; restart if running",
-                                target.ctid
-                            ));
+                        let lines = application_changes(contract, &target.environment, &environment);
+                        if !lines.is_empty() {
+                            plan.lines
+                                .push(format!("CT {} {} on {}", target.ctid, target.hostname, target.node));
+                            plan.lines.extend(lines);
+                            if target.running {
+                                plan.lines.push("  Restarts to apply Application configuration".into());
+                            }
                         }
                     }
                     plan.set.extend(environment);
                     plan.unset
                         .extend(contract.inputs.iter().filter_map(|input| match &input.target {
-                            crate::services::schema3::Target::Environment { variable }
+                            schema3::Target::Environment { variable }
                                 if !plan.set.iter().any(|(key, _)| key == variable) =>
                             {
                                 Some(variable.clone())
                             }
                             _ => None,
                         }));
-                    for target in &plan.targets {
-                        if plan
-                            .unset
-                            .iter()
-                            .any(|key| target.environment.iter().any(|(k, _)| k == key))
-                        {
-                            plan.lines.push(format!(
-                                "CT {}: remove optional application variables; restart if running",
-                                target.ctid
-                            ));
-                        }
-                    }
                     if let Err(error) = crate::services::schema3::validate_environment(&plan.set) {
                         plan.problems.push(error);
                     }
