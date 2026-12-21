@@ -571,11 +571,36 @@ async fn free(pve: &impl Pve, ctid: u32) -> Result<bool, String> {
     }
 }
 
-/// Configured static IPv4 addresses, including stopped guests and both current
-/// and pending network settings visible to the token. This cannot discover
-/// DHCP leases, in-guest-only addresses or devices outside Proxmox.
-/// An unreadable guest must not look unallocated.
-async fn addresses(pve: &impl Pve) -> Result<BTreeSet<(Ipv4Addr, u32)>, String> {
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum AddressOwner {
+    Node(String),
+    Guest(u32),
+}
+
+/// Static IPv4 addresses of Proxmox nodes and guests, including stopped guests
+/// and both current and pending guest settings visible to the token. This cannot
+/// discover DHCP leases, in-guest-only addresses or devices outside Proxmox.
+async fn addresses(pve: &impl Pve) -> Result<BTreeSet<(Ipv4Addr, AddressOwner)>, String> {
+    let nodes = hs_core::inventory::cluster_node_statuses(pve)
+        .await
+        .map_err(|error| format!("Cannot check Proxmox node addresses: {error}"))?;
+    let mut used = BTreeSet::new();
+    for node in nodes {
+        let name = &node.node;
+        let interfaces = hs_core::inventory::node_network(pve, name)
+            .await
+            .map_err(|error| format!("Node {name}: cannot check allocated IP addresses: {error}"))?;
+        for interface in interfaces {
+            for ip in ["address", "cidr"]
+                .into_iter()
+                .filter_map(|key| interface.get(key)?.as_str())
+            {
+                if let Ok(ip) = ip.split('/').next().unwrap_or_default().parse::<Ipv4Addr>() {
+                    used.insert((ip, AddressOwner::Node(name.clone())));
+                }
+            }
+        }
+    }
     let resources = pve
         .get("/cluster/resources", &[("type", "vm")])
         .await
@@ -616,7 +641,7 @@ async fn addresses(pve: &impl Pve) -> Result<BTreeSet<(Ipv4Addr, u32)>, String> 
                 for value in ["value", "pending"].into_iter().filter_map(|key| setting[key].as_str()) {
                     for ip in value.split(',').filter_map(|field| field.strip_prefix("ip=")) {
                         if let Ok(ip) = ip.split('/').next().unwrap_or_default().parse::<Ipv4Addr>() {
-                            used.insert((ip, id));
+                            used.insert((ip, AddressOwner::Guest(id)));
                         }
                     }
                 }
@@ -624,17 +649,21 @@ async fn addresses(pve: &impl Pve) -> Result<BTreeSet<(Ipv4Addr, u32)>, String> 
             Ok(used)
         })
         .buffered(8);
-    let mut used = BTreeSet::new();
     while let Some(result) = reads.next().await {
         used.extend(result?);
     }
     Ok(used)
 }
 
-fn check_address(used: &BTreeSet<(Ipv4Addr, u32)>, ip: Ipv4Addr, ctid: u32) -> Result<(), String> {
-    if let Some((_, owner)) = used.iter().find(|(address, owner)| *address == ip && *owner != ctid) {
+fn check_address(used: &BTreeSet<(Ipv4Addr, AddressOwner)>, ip: Ipv4Addr, ctid: u32) -> Result<(), String> {
+    for (_, owner) in used.iter().filter(|(address, _)| *address == ip) {
+        let owner = match owner {
+            AddressOwner::Node(name) => format!("Proxmox node {name}"),
+            AddressOwner::Guest(id) if *id == ctid => continue,
+            AddressOwner::Guest(id) => format!("guest {id}"),
+        };
         return Err(format!(
-            "CT {ctid}: IP {ip} is already configured on guest {owner}; choose another CTID"
+            "CT {ctid}: IP {ip} is already configured on {owner}; choose another CTID"
         ));
     }
     Ok(())
