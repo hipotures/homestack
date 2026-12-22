@@ -436,9 +436,11 @@ publication without moving the tag or choosing another version manually.
 
 ## Antigravity provider
 
-Antigravity bundles the official 1.5.0 Linux x64 musl executable, verified against
-its release archive SHA-256 digest. It is statically linked and adds approximately
-208 MiB of unpacked runtime data. Runtime updates use the official GitHub release
+Antigravity bundles the official 1.5.0 Linux x64 musl executable, originally verified against
+its release archive SHA-256 digest. The upstream release no longer includes that
+musl archive, so the build copies the same executable from the digest-pinned,
+previously published Agent Accounts 1.0.21 image and checks its version. It is
+statically linked and adds approximately 208 MiB of unpacked runtime data. Runtime updates use the official GitHub release
 metadata and archive digest, with the same candidate verification and activation
 workflow as the other providers.
 
