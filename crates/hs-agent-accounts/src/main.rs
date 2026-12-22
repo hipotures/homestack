@@ -91,6 +91,14 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let app = Router::new()
         .route("/", get(move || async move { axum::response::Html(page) }))
         .route(
+            "/logo.svg",
+            get(|| async { ([(header::CONTENT_TYPE, "image/svg+xml")], include_bytes!("../assets/logo.svg").as_slice()) }),
+        )
+        .route(
+            "/favicon.svg",
+            get(|| async { ([(header::CONTENT_TYPE, "image/svg+xml")], include_bytes!("../assets/favicon.svg").as_slice()) }),
+        )
+        .route(
             "/favicon.ico",
             get(|| async { ([(header::CONTENT_TYPE, "image/x-icon")], include_bytes!("../assets/favicon.ico").as_slice()) }),
         )

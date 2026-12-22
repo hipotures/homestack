@@ -1,0 +1,15 @@
+v0.1.13 1d696ec47cbe1a7d80dd13e8ddc9daa1229650d431fc67a29ddc9a08313ae8ef
+agent-accounts logo.svg crates/hs-agent-accounts/assets/logo.svg
+agent-accounts favicon.svg crates/hs-agent-accounts/assets/favicon.svg
+agent-accounts favicon.ico crates/hs-agent-accounts/assets/favicon.ico
+agent-accounts favicon-32.png crates/hs-agent-accounts/assets/favicon-32.png
+agent-accounts favicon-180.png crates/hs-agent-accounts/assets/favicon-180.png
+agent-accounts favicon-192.png crates/hs-agent-accounts/assets/favicon-192.png
+agent-accounts favicon-512.png crates/hs-agent-accounts/assets/favicon-512.png
+stats logo.svg crates/hs-usage/assets/logo.svg
+stats favicon.svg crates/hs-usage/assets/favicon.svg
+stats favicon.ico crates/hs-usage/assets/favicon.ico
+stats favicon-32.png crates/hs-usage/assets/favicon-32.png
+stats favicon-180.png crates/hs-usage/assets/favicon-180.png
+stats favicon-192.png crates/hs-usage/assets/favicon-192.png
+stats favicon-512.png crates/hs-usage/assets/favicon-512.png

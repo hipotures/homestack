@@ -244,6 +244,8 @@ async fn asset(Path(name): Path<String>, headers: HeaderMap) -> Response {
             include_bytes!("../assets/echarts-6.1.0.min.js.gz"),
         ),
         "dashboard.js" => (include_bytes!("../assets/dashboard.js"), &[]),
+        "logo.svg" => (include_bytes!("../assets/logo.svg"), &[]),
+        "favicon.svg" => (include_bytes!("../assets/favicon.svg"), &[]),
         "favicon.ico" => (include_bytes!("../assets/favicon.ico"), &[]),
         "favicon-32.png" => (include_bytes!("../assets/favicon-32.png"), &[]),
         "favicon-180.png" => (include_bytes!("../assets/favicon-180.png"), &[]),
@@ -331,6 +333,8 @@ fn serve(name: &str, plain: &'static [u8], compressed: &'static [u8], headers: &
             "text/css; charset=utf-8"
         } else if name.ends_with(".woff2") {
             "font/woff2"
+        } else if name.ends_with(".svg") {
+            "image/svg+xml"
         } else if name.ends_with(".png") {
             "image/png"
         } else if name.ends_with(".ico") {

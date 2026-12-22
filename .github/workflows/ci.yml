@@ -24,6 +24,7 @@ jobs:
         with:
           fetch-depth: 0
           ref: ${{ inputs.agent_accounts_release_tag || github.ref }}
+      - run: sh scripts/sync-brand.sh --check
       - name: Validate requested Agent Accounts release
         if: inputs.agent_accounts_release_tag != ''
         env:
