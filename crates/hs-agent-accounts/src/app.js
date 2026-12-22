@@ -262,10 +262,10 @@ function accountLine(profile, email) {
 }
 async function refresh() {
   const all = maskIdentities ? masked(await api('/profiles')) : await api('/profiles');
-  const profiles = hideFree ? all.filter(p => p.account?.plan?.toLowerCase() !== 'free') : all;
+  const profiles = hideFreeOrDisabled ? all.filter(p => p.enabled && p.account?.plan?.toLowerCase() !== 'free') : all;
   $('#profiles').replaceChildren();
   if (!all.length) $('#profiles').append(node('p', 'No profiles yet. Add an account to begin.', 'aa-empty'));
-  else if (!profiles.length) $('#profiles').append(node('p', 'All accounts are on the free plan and hidden.', 'aa-empty'));
+  else if (!profiles.length) $('#profiles').append(node('p', 'All free or disabled accounts are hidden.', 'aa-empty'));
   for (const profile of profiles) {
     const card = node('article', undefined, `tm-panel aa-account provider-${profile.provider}${profile.enabled ? '' : ' is-inactive'}`);
     card.setAttribute('aria-labelledby', `title-${profile.id}`); card.id = `card-${profile.id}`;
@@ -537,8 +537,8 @@ $('#theme').onclick = () => {
   theme(themes[(themes.indexOf(current) + 1) % themes.length]);
 };
 theme();
-let hideFree = true;
-try { hideFree = localStorage.getItem('hideFree') !== 'false'; } catch {}
+let hideFreeOrDisabled = true;
+try { hideFreeOrDisabled = localStorage.getItem('hideFree') !== 'false'; } catch {}
 // Icon toggles show the current state, like the theme button.
 const eye = 'M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8s-2.5 4.5-6.5 4.5S1.5 8 1.5 8zM8 10a2 2 0 1 0 0-4 2 2 0 0 0 0 4z';
 const funnel = 'M1.5 2.5h13l-5 6v5l-3 1.5v-6.5z';
@@ -548,12 +548,12 @@ function showToggle(id, on, icon, onText, offText) {
   $(`#${id}`).setAttribute('aria-label', text);
   setText($(`#${id}-tip`), text);
 }
-const showHideFree = () => showToggle('hide-free', hideFree, funnel, 'Free accounts hidden · click to show', 'Free accounts shown · click to hide');
-showHideFree();
+const showHideFreeOrDisabled = () => showToggle('hide-free', hideFreeOrDisabled, funnel, 'Free and disabled accounts hidden · click to show', 'Free and disabled accounts shown · click to hide');
+showHideFreeOrDisabled();
 $('#hide-free').onclick = () => {
-  hideFree = !hideFree;
-  showHideFree();
-  try { localStorage.setItem('hideFree', hideFree); } catch {}
+  hideFreeOrDisabled = !hideFreeOrDisabled;
+  showHideFreeOrDisabled();
+  try { localStorage.setItem('hideFree', hideFreeOrDisabled); } catch {}
   refresh().catch(notice);
 };
 // Masked identities for screenshots: names become account_one, account_two…,
