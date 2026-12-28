@@ -1230,7 +1230,6 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
- "subtle",
  "tokio",
  "url",
  "uuid",

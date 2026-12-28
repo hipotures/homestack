@@ -13,13 +13,12 @@ DNS-01 credentials to application containers).
     and `301` redirects to HTTPS for configured route hostnames and `admin_host`.
   - `443/tcp`: TLS termination and reverse proxy for each configured route
     (`flush_interval: -1` by default for SSE, native WebSockets, forwarded
-    headers), plus bearer-authenticated control routes on `HOMESTACK_ADMIN_HOST`
-    only.
+    headers), plus LAN control routes on `HOMESTACK_ADMIN_HOST` only.
 - **State (`/home/app`, persistent volume `64M`):**
   - `tls/`: immutable `generation-<uuid>/{cert,key}.pem` (`0600`) selected via
     an atomic `current` symlink.
   - `routes.json`: persisted route list (`0600`).
-- **Control API (`https://<HOMESTACK_ADMIN_HOST>`, `Authorization: Bearer <HOMESTACK_ADMIN_KEY>`):**
+- **Control API (`https://<HOMESTACK_ADMIN_HOST>`, LAN-only):**
   - `GET /v1/routes` — return persisted routes.
   - `PUT /v1/routes` — validate, reload Caddy (`POST /load` with
     `Cache-Control: must-revalidate`) and persist atomically.
@@ -34,7 +33,6 @@ DNS-01 credentials to application containers).
   - `GET /.well-known/homestack/status` returns schema-3 service status.
 - **Settings supplied at deployment (never committed):**
   - `HOMESTACK_ADMIN_HOST` (`proxy.homestack.app` default)
-  - `HOMESTACK_ADMIN_KEY` (generated `type: key` bearer token, 32..256 chars)
   - Optional one-shot first-boot TLS bootstrap: `HOMESTACK_TLS_CERT_B64` and
     `HOMESTACK_TLS_KEY_B64` (remove from Proxmox config after first start).
 - **Releases:** annotated tag `lan-proxy-X.Y.Z` via

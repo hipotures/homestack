@@ -3,7 +3,7 @@ service: lan-proxy
 inputs:
   - id: admin_host
     label: Control hostname
-    description: Local FQDN serving bearer-authenticated /v1/routes and /v1/secrets/tls over HTTPS (for example proxy.homestack.app).
+    description: Local FQDN serving /v1/routes and /v1/secrets/tls over HTTPS on the LAN (for example proxy.homestack.app).
     type: string
     required: true
     default: proxy.homestack.app
@@ -11,11 +11,3 @@ inputs:
     target:
       type: environment
       variable: HOMESTACK_ADMIN_HOST
-  - id: admin_key
-    label: Admin key
-    description: Generated once and kept locally; authenticates /v1/routes and /v1/secrets/tls over HTTPS.
-    type: key
-    required: true
-    target:
-      type: environment
-      variable: HOMESTACK_ADMIN_KEY

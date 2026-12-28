@@ -6,7 +6,7 @@
 //!   and `301` redirects to HTTPS for configured hostnames.
 //! - HTTPS `:443`: transparent reverse proxy for each configured route (with
 //!   `flush_interval: -1` for SSE by default, native WebSockets and forwarded
-//!   headers), plus bearer-authenticated `/v1/routes` and `/v1/secrets/tls` on
+//!   headers), plus `/v1/routes` and `/v1/secrets/tls` on
 //!   `HOMESTACK_ADMIN_HOST` only.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::extract::{DefaultBodyLimit, State};
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, put};
 use axum::{Json, Router};
@@ -28,7 +28,6 @@ use base64::Engine;
 use hs_model::health::{HeartbeatObservation, Liveness, LivenessStatus};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use subtle::ConstantTimeEq;
 use tokio::process::Command;
 use url::Url;
 use uuid::Uuid;
@@ -45,7 +44,6 @@ const MAX_ROUTES: usize = 256;
 #[derive(Clone)]
 struct AppState {
     admin_host: String,
-    admin_key: String,
     state_dir: PathBuf,
     heartbeat: Arc<Heartbeat>,
     http: reqwest::Client,
@@ -177,14 +175,6 @@ impl Heartbeat {
 
 #[tokio::main(worker_threads = 2)]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let admin_key = std::env::var("HOMESTACK_ADMIN_KEY").map_err(|_| "HOMESTACK_ADMIN_KEY is required")?;
-    if !(32..=256).contains(&admin_key.len())
-        || !admin_key
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-    {
-        return Err("HOMESTACK_ADMIN_KEY must be 32..256 characters of A-Z, a-z, 0-9, '-' or '_'".into());
-    }
     let admin_host = std::env::var("HOMESTACK_ADMIN_HOST")
         .map_err(|_| "HOMESTACK_ADMIN_HOST is required")?
         .trim()
@@ -248,7 +238,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let heartbeat = Arc::new(Heartbeat::new(Duration::from_secs(seconds)));
     let state = AppState {
         admin_host,
-        admin_key,
         state_dir,
         heartbeat: heartbeat.clone(),
         http: http.clone(),
@@ -324,16 +313,6 @@ async fn shutdown_signal() {
     }
 }
 
-fn authorized(headers: &HeaderMap, expected: &str) -> bool {
-    let Some(value) = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()) else {
-        return false;
-    };
-    let Some(token) = value.strip_prefix("Bearer ") else {
-        return false;
-    };
-    token.as_bytes().ct_eq(expected.as_bytes()).into()
-}
-
 fn json_error(status: StatusCode, message: &str) -> Response {
     (status, Json(json!({ "error": message }))).into_response()
 }
@@ -402,10 +381,7 @@ async fn service_status(State(state): State<AppState>) -> impl IntoResponse {
     Json(hs_service_status::report(status))
 }
 
-async fn get_routes(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if !authorized(&headers, &state.admin_key) {
-        return json_error(StatusCode::UNAUTHORIZED, "unauthorized");
-    }
+async fn get_routes(State(state): State<AppState>) -> Response {
     let routes = state
         .runtime
         .lock()
@@ -415,10 +391,7 @@ async fn get_routes(State(state): State<AppState>, headers: HeaderMap) -> Respon
     (StatusCode::OK, Json(routes)).into_response()
 }
 
-async fn put_routes(State(state): State<AppState>, headers: HeaderMap, Json(mut routes): Json<Vec<Route>>) -> Response {
-    if !authorized(&headers, &state.admin_key) {
-        return json_error(StatusCode::UNAUTHORIZED, "unauthorized");
-    }
+async fn put_routes(State(state): State<AppState>, Json(mut routes): Json<Vec<Route>>) -> Response {
     if let Err(message) = normalize_and_validate_routes(&mut routes, &state.admin_host) {
         return json_error(StatusCode::BAD_REQUEST, &message);
     }
@@ -446,10 +419,7 @@ async fn put_routes(State(state): State<AppState>, headers: HeaderMap, Json(mut 
     (StatusCode::OK, Json(routes)).into_response()
 }
 
-async fn put_tls(State(state): State<AppState>, headers: HeaderMap, Json(request): Json<TlsRequest>) -> Response {
-    if !authorized(&headers, &state.admin_key) {
-        return json_error(StatusCode::UNAUTHORIZED, "unauthorized");
-    }
+async fn put_tls(State(state): State<AppState>, Json(request): Json<TlsRequest>) -> Response {
     let names = match validate_tls_pair(&request.cert, &request.key) {
         Ok(names) => names,
         Err(message) => return json_error(StatusCode::BAD_REQUEST, &message),
