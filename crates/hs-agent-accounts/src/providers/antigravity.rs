@@ -99,7 +99,8 @@ impl Provider for Antigravity {
                             .ok_or_else(|| Failure::new("protocol_failure", "Missing quota bucket ID"))?;
                         let remaining = bucket["remaining_fraction"]
                             .as_f64()
-                            .filter(|v| v.is_finite() && (0.0..=1.0).contains(v))
+                            .filter(|v| v.is_finite() && (-0.05..=1.05).contains(v))
+                            .map(|v| v.clamp(0.0, 1.0))
                             .ok_or_else(|| Failure::new("protocol_failure", "Invalid remaining quota"))?;
                         limits.push(Limit {
                             id: id.into(),
