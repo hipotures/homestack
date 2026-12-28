@@ -578,15 +578,22 @@ enum AddressOwner {
 }
 
 /// Static IPv4 addresses of Proxmox nodes and guests, including stopped guests
-/// and both current and pending guest settings visible to the token. This cannot
-/// discover DHCP leases, in-guest-only addresses or devices outside Proxmox.
+/// and both current and pending guest settings visible to the token. Offline
+/// nodes cannot serve proxied `/nodes/{node}/network` or guest `/pending` reads;
+/// their cluster membership IP from `/cluster/status` is still excluded, while
+/// interface and guest addresses owned only by offline nodes are skipped.
 async fn addresses(pve: &impl Pve) -> Result<BTreeSet<(Ipv4Addr, AddressOwner)>, String> {
     let nodes = hs_core::inventory::cluster_node_statuses(pve)
         .await
         .map_err(|error| format!("Cannot check Proxmox node addresses: {error}"))?;
+    let mut offline_nodes = BTreeSet::new();
     let mut used = BTreeSet::new();
     for node in nodes {
         let name = &node.node;
+        if !node.online {
+            offline_nodes.insert(name.clone());
+            continue;
+        }
         let interfaces = hs_core::inventory::node_network(pve, name)
             .await
             .map_err(|error| format!("Node {name}: cannot check allocated IP addresses: {error}"))?;
@@ -601,6 +608,23 @@ async fn addresses(pve: &impl Pve) -> Result<BTreeSet<(Ipv4Addr, AddressOwner)>,
             }
         }
     }
+    if !offline_nodes.is_empty()
+        && let Ok(serde_json::Value::Array(items)) = pve.get("/cluster/status", &[]).await
+    {
+        for item in items {
+            if item["type"] != "node" {
+                continue;
+            }
+            let Some(name) = item["name"].as_str() else {
+                continue;
+            };
+            if offline_nodes.contains(name)
+                && let Some(ip) = item["ip"].as_str().and_then(|s| s.parse::<Ipv4Addr>().ok())
+            {
+                used.insert((ip, AddressOwner::Node(name.to_owned())));
+            }
+        }
+    }
     let resources = pve
         .get("/cluster/resources", &[("type", "vm")])
         .await
@@ -610,6 +634,7 @@ async fn addresses(pve: &impl Pve) -> Result<BTreeSet<(Ipv4Addr, AddressOwner)>,
         .ok_or("Cannot read the guest inventory to check IP addresses")?;
     // Match status's default of eight PVE reads. Ordered buffering preserves
     // inventory-order errors even when later guests fail sooner.
+    let offline_nodes = &offline_nodes;
     let mut reads = futures_util::stream::iter(guests)
         .map(|guest| async move {
             let kind = guest["type"].as_str().ok_or("Guest inventory is missing its type")?;
@@ -623,6 +648,9 @@ async fn addresses(pve: &impl Pve) -> Result<BTreeSet<(Ipv4Addr, AddressOwner)>,
                 .and_then(|id| u32::try_from(id).ok())
                 .ok_or("Guest inventory is missing its VMID")?;
             let node = guest["node"].as_str().ok_or("Guest inventory is missing its node")?;
+            if offline_nodes.contains(node) || guest["status"] == "unknown" {
+                return Ok(BTreeSet::new());
+            }
             let mut used = BTreeSet::new();
             let settings = pve
                 .get(&format!("/nodes/{node}/{kind}/{id}/pending"), &[])
