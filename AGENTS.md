@@ -117,6 +117,12 @@ This future system is not yet specified. Do not build it, redesign E2E, create p
 - After building, verifying, reviewing, committing and pushing image-affecting changes (including shared dependencies), run `python3 scripts/tag-image.py --service metrics`. It selects the next patch, starting at `0.1.0`, on clean, pushed HEAD. Never manually choose, move or overwrite tags/images.
 - Ordinary pushes run checks only. CI validates the image before publishing. Manifest-only and documentation-only changes need no image release.
 
+# LAN proxy image releases
+
+- LAN HTTPS Proxy (`crates/hs-lan-proxy/`, `deploy/lan-proxy/`) has an independent release line: annotated tag `lan-proxy-X.Y.Z` publishes `ghcr.io/hipotures/homestack-lan-proxy:X.Y.Z` as a single `linux/amd64` image.
+- After building, verifying, reviewing, committing and pushing image-affecting changes (including shared dependencies), run `python3 scripts/tag-image.py --service lan-proxy`. It selects the next patch, starting at `0.1.0`, on clean, pushed HEAD. Never manually choose, move or overwrite tags/images.
+- Ordinary pushes run checks only. Manifest-only and documentation-only changes need no image release.
+
 # PVE agent package releases
 
 - The standalone node agent (`crates/hs-pve-agent/`, `deploy/pve-agent/`) has an independent Debian package release line: annotated tag `pve-agent-X.Y.Z`. It does not publish an API or Collector image.

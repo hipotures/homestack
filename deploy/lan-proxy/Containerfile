@@ -1,0 +1,16 @@
+# Build context: repository root. Static musl control binary paired with pinned Caddy.
+FROM docker.io/library/rust:1.99.0-alpine@sha256:0cce0a5e0e8ba67b455257a3a02a1d99005f382748789d6464460028810f1627 AS build
+RUN apk add --no-cache musl-dev binutils
+WORKDIR /src
+COPY . .
+ARG HOMESTACK_LAN_PROXY_VERSION
+RUN RUSTFLAGS="-C target-feature=+crt-static" cargo build --release --locked --target x86_64-unknown-linux-musl \
+        -p hs-lan-proxy --bin homestack-lan-proxy \
+    && ! readelf -l target/x86_64-unknown-linux-musl/release/homestack-lan-proxy | grep -q INTERP
+
+FROM docker.io/library/caddy@sha256:fc9cbc100585871d18d4e451cca7021785c90a7006087427ae5ceb3e4efe6424
+COPY --from=build --chmod=0755 /src/target/x86_64-unknown-linux-musl/release/homestack-lan-proxy /usr/local/bin/homestack-lan-proxy
+RUN mkdir -p /home/app /run/hs-lan-proxy && chmod 0700 /run/hs-lan-proxy
+# Ports 80 and 443 need container root; the unprivileged LXC maps it to an unprivileged host UID.
+EXPOSE 80 443
+ENTRYPOINT ["/usr/local/bin/homestack-lan-proxy"]

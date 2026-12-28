@@ -3,7 +3,7 @@ name: Checks and API release
 on:
   push:
     branches: ['**']
-    tags: ['[0-9]+.[0-9]+.[0-9]+', 'pangolin-[0-9]+.[0-9]+.[0-9]+', 'otel-[0-9]+.[0-9]+.[0-9]+', 'ai-usage-[0-9]+.[0-9]+.[0-9]+', 'metrics-[0-9]+.[0-9]+.[0-9]+', 'pve-agent-[0-9]+.[0-9]+.[0-9]+', 'agent-accounts-[0-9]+.[0-9]+.[0-9]+']
+    tags: ['[0-9]+.[0-9]+.[0-9]+', 'pangolin-[0-9]+.[0-9]+.[0-9]+', 'otel-[0-9]+.[0-9]+.[0-9]+', 'ai-usage-[0-9]+.[0-9]+.[0-9]+', 'metrics-[0-9]+.[0-9]+.[0-9]+', 'pve-agent-[0-9]+.[0-9]+.[0-9]+', 'agent-accounts-[0-9]+.[0-9]+.[0-9]+', 'lan-proxy-[0-9]+.[0-9]+.[0-9]+']
   pull_request:
   workflow_dispatch:
     inputs:
@@ -56,7 +56,7 @@ jobs:
   # Publish immutable API releases, e.g. homestack-server:0.2.0.
   image:
     needs: check
-    if: github.event_name == 'push' && github.ref_type == 'tag' && !startsWith(github.ref_name, 'pangolin-') && !startsWith(github.ref_name, 'otel-') && !startsWith(github.ref_name, 'ai-usage-') && !startsWith(github.ref_name, 'metrics-') && !startsWith(github.ref_name, 'pve-agent-') && !startsWith(github.ref_name, 'agent-accounts-')
+    if: github.event_name == 'push' && github.ref_type == 'tag' && !startsWith(github.ref_name, 'pangolin-') && !startsWith(github.ref_name, 'otel-') && !startsWith(github.ref_name, 'ai-usage-') && !startsWith(github.ref_name, 'metrics-') && !startsWith(github.ref_name, 'pve-agent-') && !startsWith(github.ref_name, 'agent-accounts-') && !startsWith(github.ref_name, 'lan-proxy-')
     concurrency:
       group: image-${{ github.event_name == 'workflow_dispatch' && github.sha || github.ref_name }}
       cancel-in-progress: false
@@ -360,6 +360,60 @@ jobs:
         env:
           IMAGE: ghcr.io/hipotures/homestack-metrics:${{ steps.tag.outputs.tag }}
         run: docker push "$IMAGE"
+
+  # Publish homestack-lan-proxy:X.Y.Z from tag lan-proxy-X.Y.Z.
+  lan-proxy-image:
+    needs: check
+    if: (github.event_name == 'workflow_dispatch' && inputs.agent_accounts_release_tag == '') || (github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref_name, 'lan-proxy-'))
+    concurrency:
+      group: lan-proxy-image-${{ github.event_name == 'workflow_dispatch' && github.sha || github.ref_name }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v5
+      - name: Image tag
+        id: tag
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          if [[ "${{ github.event_name }}" == workflow_dispatch ]]; then
+            echo "tag=dev-${{ github.sha }}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          [[ "$RELEASE_TAG" =~ ^lan-proxy-((0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))$ ]]
+          echo "tag=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@v3.4.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Admit immutable image publication
+        id: publication
+        env:
+          IMAGE: ghcr.io/hipotures/homestack-lan-proxy:${{ steps.tag.outputs.tag }}
+          REVISION: ${{ github.sha }}
+          VERSION: ${{ steps.tag.outputs.tag }}
+          EVENT: ${{ github.event_name }}
+        run: scripts/image-admission.sh "$IMAGE" "$REVISION" "$VERSION" "$EVENT"
+      - uses: docker/build-push-action@v6.18.0
+        if: steps.publication.outputs.publish == 'true'
+        with:
+          platforms: linux/amd64
+          provenance: false
+          context: .
+          file: deploy/lan-proxy/Containerfile
+          build-args: HOMESTACK_LAN_PROXY_VERSION=${{ steps.tag.outputs.tag }}
+          push: true
+          tags: ghcr.io/hipotures/homestack-lan-proxy:${{ steps.tag.outputs.tag }}
+          labels: |
+            org.opencontainers.image.title=homestack-lan-proxy
+            org.opencontainers.image.source=https://github.com/hipotures/homestack
+            org.opencontainers.image.version=${{ steps.tag.outputs.tag }}
+            org.opencontainers.image.revision=${{ github.sha }}
 
   # Publish homestack-agent-accounts:X.Y.Z from tag agent-accounts-X.Y.Z.
   agent-accounts-image:

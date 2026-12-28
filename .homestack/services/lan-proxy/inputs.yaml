@@ -1,0 +1,21 @@
+schema: 3
+service: lan-proxy
+inputs:
+  - id: admin_host
+    label: Control hostname
+    description: Local FQDN serving bearer-authenticated /v1/routes and /v1/secrets/tls over HTTPS (for example proxy.homestack.app).
+    type: string
+    required: true
+    default: proxy.homestack.app
+    regex: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$'
+    target:
+      type: environment
+      variable: HOMESTACK_ADMIN_HOST
+  - id: admin_key
+    label: Admin key
+    description: Generated once and kept locally; authenticates /v1/routes and /v1/secrets/tls over HTTPS.
+    type: key
+    required: true
+    target:
+      type: environment
+      variable: HOMESTACK_ADMIN_KEY

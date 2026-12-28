@@ -1,0 +1,12 @@
+schema: 3
+service: lan-proxy
+resources:
+  cores: 1
+  memory: 128M
+  swap: 0M
+  rootfs: 128M
+deployment:
+  hostname: lan-proxy
+  instances: 1
+  placement: single
+  state_model: local

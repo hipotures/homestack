@@ -1,0 +1,26 @@
+schema: 3
+id: lan-proxy
+name: LAN HTTPS Proxy
+image:
+  repository: ghcr.io/hipotures/homestack-lan-proxy
+runtime:
+  telemetry: homestack
+  ports:
+    - name: https
+      port: 443
+      protocol: tcp
+    - name: http
+      port: 80
+      protocol: tcp
+  healthcheck:
+    type: http
+    port: http
+    path: /health/ready
+    expected_status: 200
+    heartbeat_seconds: 60
+persistence:
+  mount: /home/app
+  size: 64M
+  directories:
+    - tls
+exposure: {}
