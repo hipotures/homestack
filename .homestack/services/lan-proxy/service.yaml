@@ -15,7 +15,7 @@ runtime:
   healthcheck:
     type: http
     port: http
-    path: /health/ready
+    path: /health/live
     expected_status: 200
     heartbeat_seconds: 60
 persistence:
